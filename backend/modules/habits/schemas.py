@@ -9,6 +9,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from backend.core.clock import DayKey
 from backend.core.types import HabitCadence
 
+DAY_KEY_PATTERN = r"^\d{4}-\d{2}-\d{2}$"
+
 
 class HabitCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
@@ -66,7 +68,7 @@ class HabitsToday(BaseModel):
 
 
 class CheckRequest(BaseModel):
-    day_key: DayKey | None = None  # defaults to today
+    day_key: DayKey | None = Field(default=None, pattern=DAY_KEY_PATTERN)  # defaults to today
 
 
 class HeatmapCell(BaseModel):
