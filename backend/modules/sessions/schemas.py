@@ -87,6 +87,7 @@ class TodaySummary(BaseModel):
     distractions: int
     avg_focus_rating: float | None
     current_session_id: int | None
+    target_minutes: int = 300  # prefs `daily_focus_target_minutes`
 
 
 class HourDowCell(BaseModel):
