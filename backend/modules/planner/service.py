@@ -437,6 +437,19 @@ class PlannerService:
             )
         )
 
+    def delete_plan(self, day_key: DayKey | None = None) -> None:
+        """Deletes the day's plan and every block (done/skipped history included — this is the
+        explicit "start over" action). 404 when there is no plan; 409 while a block is active."""
+        day = self._resolve_day(day_key)
+        plan = self._plan_for_day(day)
+        if plan is None:
+            raise PlanNotFoundError(f"no plan for {day}")
+        self._reconcile(plan)
+        if any(b.status == BlockStatus.ACTIVE for b in plan.blocks):
+            raise BlockStateError("a block is active: finish its session before deleting the plan")
+        self.session.delete(plan)
+        self.session.commit()
+
     def next_block(self, day_key: DayKey | None = None) -> schemas.NextBlock:
         """First block with status planned, in plan order (the 'Start next block' target)."""
         day = self._resolve_day(day_key)

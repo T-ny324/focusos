@@ -58,6 +58,13 @@ def save_plan(body: schemas.PlanSave, session: SessionDep) -> schemas.PlanOut:
         return PlannerService(session).save_plan(body)
 
 
+@router.delete("/plan", status_code=204)
+def delete_plan(session: SessionDep, day_key: str | None = None) -> None:
+    """Delete the day's plan and all its blocks. 404 no plan; 409 while a block is active."""
+    with _http_errors():
+        PlannerService(session).delete_plan(day_key)
+
+
 @router.post("/plan/copy", response_model=schemas.PlanOut)
 def copy_plan(body: schemas.PlanCopyRequest, session: SessionDep) -> schemas.PlanOut:
     """Copy one day's blocks into another day as fresh planned blocks. 404 when the source day

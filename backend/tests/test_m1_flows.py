@@ -257,3 +257,16 @@ def test_copy_plan_to_next_day_keeps_structure_not_history(client: TestClient) -
         ).status_code
         == 422
     )
+
+
+def test_delete_plan_refuses_while_a_block_is_active(client: TestClient) -> None:
+    day = _day(client)
+    plan = _plan(client)
+    started = _json(client.post(f"/api/planner/blocks/{plan['blocks'][0]['id']}/start"))
+    assert client.delete(f"/api/planner/plan?day_key={day}").status_code == 409
+    _json(
+        client.post(f"/api/sessions/{started['session_id']}/finish", json={"outcome": "abandoned"})
+    )
+    assert client.delete(f"/api/planner/plan?day_key={day}").status_code == 204
+    assert _json(client.get("/api/planner/plan")) is None
+    assert client.delete(f"/api/planner/plan?day_key={day}").status_code == 404

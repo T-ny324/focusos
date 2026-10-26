@@ -108,3 +108,6 @@ applications (deadlines) and profile (`best_hours`).
 `uv run pytest backend/modules/planner -q` — `tests/conftest.py` provides `clock` (freezes planner and
 sessions time), `seeded` (tracks/habits/prefs created through their own services) and `svc`; endpoint
 tests run through `client` with the real seed and the handler registered by the app lifespan.
+
+### Delete a plan
+`DELETE /plan?day_key=` removes the day's plan and every block, history included (the explicit "start over"). 404 when there is no plan; 409 while a block is active (finish its session first).

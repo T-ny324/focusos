@@ -1,9 +1,9 @@
 import { useState } from 'react'
-import { Button, Card, Kbd, useToast } from '@/components/ui'
+import { Button, Card, Dialog, Kbd, useToast } from '@/components/ui'
 import { usePrefs, useHealth } from '@/features/settings'
 import { useTracks } from '@/features/tracks'
 import { formatDayKey, todayKey } from '@/lib/time'
-import { useCompletionStats, useCopyPlan, useMvdStatus, usePlan } from './api'
+import { useCompletionStats, useCopyPlan, useDeletePlan, useMvdStatus, usePlan } from './api'
 import { usePlannerHotkey } from './hotkeys'
 import { PlanEditor } from './PlanEditor'
 import { shiftDayKey } from './plan'
@@ -108,6 +108,15 @@ export function PlannerPage() {
       },
     )
   usePlannerHotkey('c', copyFromPrevious, 'Copy plan from previous day')
+  const remove = useDeletePlan()
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const deletePlan = () =>
+    remove.mutate(dayKey, {
+      onSuccess: () => {
+        setConfirmDelete(false)
+        toast(`Deleted the plan for ${formatDayKey(dayKey)}`, 'ok')
+      },
+    })
 
   const ready = plan.isSuccess && tracks.isSuccess && prefs.isSuccess
 
@@ -150,11 +159,38 @@ export function PlannerPage() {
           >
             Copy to next day →
           </Button>
+          <Button
+            variant="danger"
+            className="px-2 py-0.5 text-xs"
+            disabled={!plan.data || remove.isPending}
+            title="Delete this day's plan and all its blocks"
+            onClick={() => setConfirmDelete(true)}
+          >
+            Delete plan
+          </Button>
           <span className="ml-2 text-xs text-muted">
             <Kbd>left</Kbd> <Kbd>right</Kbd> change day
           </span>
         </div>
       </header>
+      <Dialog
+        open={confirmDelete}
+        onClose={() => setConfirmDelete(false)}
+        title={`Delete the plan for ${formatDayKey(dayKey)}?`}
+        footer={
+          <>
+            <Button onClick={() => setConfirmDelete(false)}>Cancel</Button>
+            <Button variant="danger" autoFocus onClick={deletePlan} disabled={remove.isPending}>
+              Delete
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm text-muted">
+          Every block of that day goes, including done and skipped ones, so the day drops out of the
+          completion stats. A running session blocks this until it is finished.
+        </p>
+      </Dialog>
 
       {plan.isError || tracks.isError || prefs.isError ? (
         <p className="text-sm text-bad">Could not load the planner data.</p>

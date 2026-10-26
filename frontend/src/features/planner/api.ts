@@ -96,6 +96,13 @@ export function useCopyPlan() {
   )
 }
 
+export function useDeletePlan() {
+  return usePlannerMutation(
+    (dayKey: string) => api.delete<void>(`/planner/plan${qs({ day_key: dayKey })}`),
+    'Could not delete the plan',
+  )
+}
+
 export function useStartBlock() {
   return usePlannerMutation(
     (id: number) => api.post<BlockOut>(`/planner/blocks/${id}/start`),
