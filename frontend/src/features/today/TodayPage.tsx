@@ -1,85 +1,195 @@
-import { useQuery } from '@tanstack/react-query'
-import { Button } from '@/components/ui/Button'
-import { Card } from '@/components/ui/Card'
-import { api } from '@/lib/api'
-import { useHotkey } from '@/lib/hotkeys'
+import type { ReactNode } from 'react'
+import { Link } from 'react-router-dom'
+import { Card } from '@/components/ui'
+import { PendingProposals } from '@/features/agents'
+import { useTodaySummary } from '@/features/focus'
+import { HabitChecklist, useHabitsToday } from '@/features/habits'
+import { NextBlockButton, PlanBlockList, useMvdStatus, usePlan } from '@/features/planner'
+import { usePracticeToday } from '@/features/practice'
+import { RitualStatus } from '@/features/review'
+import { useHealth, usePrefs } from '@/features/settings'
+import { useTracks } from '@/features/tracks'
 import { formatDayKey, formatMinutes } from '@/lib/time'
+import {
+  isEveningLocal,
+  mvdLine,
+  questionsLine,
+  sharePct,
+  streakSummary,
+  tierMinutes,
+} from './today'
 
-interface Health {
-  day_key: string
-}
-interface Habit {
-  id: number
-  name: string
-}
-interface Track {
-  key: string
-  name: string
-  tier: number
-  weekly_target_minutes: number
-}
+const DASH = '—'
 
-/** M0: the shell of the home screen. M1 fills in plan blocks, habit check-offs and the status strip. */
 export function TodayPage() {
-  const health = useQuery({ queryKey: ['health'], queryFn: () => api.get<Health>('/health') })
-  const habits = useQuery({ queryKey: ['habits'], queryFn: () => api.get<Habit[]>('/habits') })
-  const tracks = useQuery({ queryKey: ['tracks'], queryFn: () => api.get<Track[]>('/tracks') })
-  useHotkey('s', () => undefined, 'Start next block (M1)', { group: 'Today' })
+  const health = useHealth()
+  const summary = useTodaySummary()
+  const tracks = useTracks()
+  const practice = usePracticeToday()
+  const mvd = useMvdStatus()
+  const habits = useHabitsToday()
+  const plan = usePlan()
+  const prefs = usePrefs()
 
-  const tier1Target = (tracks.data ?? [])
-    .filter((t) => t.tier === 1)
-    .reduce((sum, t) => sum + t.weekly_target_minutes, 0)
+  const failed = [health, summary, tracks, practice, mvd, habits, plan].some((q) => q.isError)
+
+  const s = summary.data
+  const focus = s ? s.focus_minutes : null
+  const focusPct =
+    s && s.target_minutes > 0 ? Math.min(100, (s.focus_minutes / s.target_minutes) * 100) : 0
+  const t1 = s && tracks.data ? tierMinutes(s.by_track, tracks.data, 1) : null
+  const streaks = habits.data ? streakSummary(habits.data.items) : null
+  const mvdInfo = mvd.data ? mvdLine(mvd.data) : null
+  const hasPlannedLeft = plan.data ? plan.data.blocks.some((b) => b.status === 'planned') : true
+  const shutdownTime = prefs.data?.shutdown_time
+  const showShutdown =
+    plan.data !== undefined &&
+    ((shutdownTime !== undefined && isEveningLocal(new Date(), shutdownTime)) ||
+      (plan.data !== null && !hasPlannedLeft))
 
   return (
     <div className="space-y-4">
-      <header className="flex items-end justify-between">
+      {failed ? <p className="text-xs text-muted">Can't reach the server</p> : null}
+
+      <header className="flex items-end justify-between gap-4">
         <div>
           <h1 className="text-xl font-semibold">
-            {health.data ? formatDayKey(health.data.day_key) : 'Today'}
+            {health.data ? formatDayKey(health.data.day_key) : DASH}
           </h1>
-          <p className="text-xs text-muted">Day rolls over at 04:00 · Europe/London</p>
+          <p className="text-xs text-muted">Day rolls over at 04:00</p>
         </div>
-        <Button variant="primary" hotkey="s" disabled title="Planner arrives in M1">
-          Start next block
-        </Button>
+        <RitualStatus compact />
       </header>
 
-      <div className="grid grid-cols-4 gap-3 text-sm">
-        <Stat label="Focus today" value="0m" sub="target 5h 00m" />
-        <Stat label="Tier 1 today" value="0m" sub={`weekly target ${formatMinutes(tier1Target)}`} />
-        <Stat label="Questions" value="0" sub="MVD: 3 prob + 1 LC" />
-        <Stat label="Streaks" value="—" sub="no data yet" />
+      <div className="grid grid-cols-2 gap-3 text-sm lg:grid-cols-4">
+        <Stat
+          label="Focus today"
+          value={
+            s ? `${formatMinutes(s.focus_minutes)} / ${formatMinutes(s.target_minutes)}` : DASH
+          }
+          sub={s ? `${s.sessions} sessions · ${s.distractions} distractions` : DASH}
+          meter={focus === null ? undefined : focusPct}
+        />
+        <Stat
+          label="Tier 1 today"
+          valueClass="text-tier1"
+          value={t1 === null ? DASH : formatMinutes(t1)}
+          sub={s && t1 !== null ? `${sharePct(t1, s.focus_minutes)}% of focus` : DASH}
+        />
+        <Stat
+          label="Questions"
+          value={practice.data ? String(practice.data.total) : DASH}
+          sub={practice.data ? questionsLine(practice.data.by_kind) : DASH}
+          extra={
+            mvdInfo ? (
+              <div className={`text-xs ${mvdInfo.ok ? 'text-ok' : 'text-warn'}`}>
+                {mvdInfo.text}
+              </div>
+            ) : null
+          }
+        />
+        <Stat
+          label="Streaks"
+          value={streaks ? `${streaks.active} / ${streaks.total}` : DASH}
+          sub={
+            streaks
+              ? streaks.longest
+                ? `longest ${streaks.longest.streak} · ${streaks.longest.name}`
+                : 'no active streaks'
+              : DASH
+          }
+          extra={
+            streaks?.warning ? (
+              <div className="text-xs text-warn">Never miss twice: a habit is at risk</div>
+            ) : null
+          }
+        />
       </div>
 
-      <div className="grid grid-cols-3 gap-4">
-        <Card title="Plan" className="col-span-2">
-          <p className="text-sm text-muted">No plan for today. The plan editor arrives in M1.</p>
-        </Card>
-        <Card title="Habits">
-          {habits.isError ? (
-            <p className="text-sm text-bad">Can't reach the server.</p>
-          ) : (
-            <ul className="space-y-1.5 text-sm">
-              {(habits.data ?? []).map((h) => (
-                <li key={h.id} className="flex items-center gap-2 text-muted">
-                  <span className="inline-block h-3.5 w-3.5 rounded-sm border border-border" />
-                  {h.name}
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <div className="space-y-3 lg:col-span-2">
+          <NextBlockButton className="w-full" />
+          <Card
+            title="Plan"
+            action={
+              <Link to="/planner" className="text-xs text-accent hover:underline">
+                Edit plan · g p
+              </Link>
+            }
+          >
+            {plan.data === null ? (
+              <div className="space-y-1 text-sm">
+                <p className="text-muted">No plan for today.</p>
+                <Link to="/planner" className="text-accent hover:underline">
+                  Plan the day →
+                </Link>
+                <p className="text-xs text-muted">
+                  Morning plan:{' '}
+                  <Link to="/review#morning" className="hover:underline">
+                    pick today's blocks in under 2 minutes
+                  </Link>
+                </p>
+              </div>
+            ) : (
+              <PlanBlockList compact />
+            )}
+          </Card>
+        </div>
+
+        <div className="space-y-3">
+          <Card
+            title="Habits"
+            action={
+              habits.data ? (
+                <span className="text-xs text-muted">
+                  {habits.data.checked}/{habits.data.total}
+                </span>
+              ) : null
+            }
+          >
+            <HabitChecklist compact />
+          </Card>
+          <PendingProposals compact limit={3} />
+          {showShutdown ? (
+            <Card>
+              <Link to="/review#shutdown" className="text-sm text-accent hover:underline">
+                Evening shutdown →
+              </Link>
+            </Card>
+          ) : null}
+        </div>
       </div>
     </div>
   )
 }
 
-function Stat({ label, value, sub }: { label: string; value: string; sub?: string }) {
+function Stat({
+  label,
+  value,
+  sub,
+  valueClass = '',
+  meter,
+  extra,
+}: {
+  label: string
+  value: string
+  sub?: string
+  valueClass?: string
+  /** 0–100 */
+  meter?: number
+  extra?: ReactNode
+}) {
   return (
     <div className="rounded-lg border border-border bg-panel px-3 py-2">
       <div className="text-[11px] uppercase tracking-wider text-muted">{label}</div>
-      <div className="text-lg font-semibold">{value}</div>
+      <div className={`text-lg font-semibold ${valueClass}`}>{value}</div>
+      {meter !== undefined ? (
+        <div className="my-1 h-1 overflow-hidden rounded bg-border">
+          <div className="h-full bg-accent" style={{ width: `${meter}%` }} />
+        </div>
+      ) : null}
       {sub ? <div className="text-xs text-muted">{sub}</div> : null}
+      {extra}
     </div>
   )
 }

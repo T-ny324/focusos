@@ -1,0 +1,72 @@
+import type { MvdStatus } from '@/features/planner'
+import type { Track } from '@/features/tracks'
+import { DEFAULT_ROLLOVER_HOUR, parseHHMM } from '@/lib/time'
+
+export interface TrackMinutesLike {
+  track_key: string
+  minutes: number
+}
+
+export interface StreakItemLike {
+  habit: { name: string }
+  streak: number
+  never_miss_twice_warning: boolean
+}
+
+export interface StreakSummary {
+  active: number
+  total: number
+  longest: { name: string; streak: number } | null
+  warning: boolean
+}
+
+/** Minutes of today's focus spent in tracks of the given tier (unknown tracks count for nothing). */
+export function tierMinutes(
+  byTrack: readonly TrackMinutesLike[],
+  tracks: readonly Pick<Track, 'key' | 'tier'>[],
+  tier: number,
+): number {
+  const tierOf = new Map(tracks.map((t) => [t.key, t.tier]))
+  return byTrack.reduce((sum, b) => (tierOf.get(b.track_key) === tier ? sum + b.minutes : sum), 0)
+}
+
+/** Whole-number percentage; 0 when total is not positive. */
+export function sharePct(part: number, total: number): number {
+  if (total <= 0) return 0
+  return Math.round((part / total) * 100)
+}
+
+export function streakSummary(items: readonly StreakItemLike[]): StreakSummary {
+  let longest: StreakSummary['longest'] = null
+  let active = 0
+  let warning = false
+  for (const it of items) {
+    if (it.streak >= 1) active += 1
+    if (it.never_miss_twice_warning) warning = true
+    if (it.streak >= 1 && (longest === null || it.streak > longest.streak)) {
+      longest = { name: it.habit.name, streak: it.streak }
+    }
+  }
+  return { active, total: items.length, longest, warning }
+}
+
+/** { probability: 2, brainteaser: 0, leetcode: 1 } → "2 prob · 0 brain · 1 lc". */
+export function questionsLine(byKind: Partial<Record<string, number>>): string {
+  const n = (k: string) => byKind[k] ?? 0
+  return `${n('probability')} prob · ${n('brainteaser')} brain · ${n('leetcode')} lc`
+}
+
+export function mvdLine(mvd: Pick<MvdStatus, 'met' | 'requirements'>): {
+  text: string
+  ok: boolean
+} {
+  if (mvd.met) return { text: 'MVD met', ok: true }
+  const met = mvd.requirements.filter((r) => r.met).length
+  return { text: `MVD: ${met} of ${mvd.requirements.length} requirements`, ok: false }
+}
+
+/** True from the shutdown time ("HH:MM", local) until the 04:00 day rollover. */
+export function isEveningLocal(date: Date, shutdownTime: string): boolean {
+  if (date.getHours() < DEFAULT_ROLLOVER_HOUR) return true
+  return date.getHours() * 60 + date.getMinutes() >= parseHHMM(shutdownTime)
+}
