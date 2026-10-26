@@ -1,10 +1,12 @@
-import type { TextareaHTMLAttributes } from 'react'
+import type { Ref, TextareaHTMLAttributes } from 'react'
 import { inputClass } from './Input'
 
-export function Textarea({
-  className = '',
-  rows = 3,
-  ...rest
-}: TextareaHTMLAttributes<HTMLTextAreaElement>) {
-  return <textarea rows={rows} className={`${inputClass} resize-y ${className}`} {...rest} />
+export type TextareaProps = TextareaHTMLAttributes<HTMLTextAreaElement> & {
+  ref?: Ref<HTMLTextAreaElement>
+}
+
+export function Textarea({ className = '', rows = 3, ref, ...rest }: TextareaProps) {
+  return (
+    <textarea ref={ref} rows={rows} className={`${inputClass} resize-y ${className}`} {...rest} />
+  )
 }

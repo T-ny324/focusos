@@ -1,11 +1,16 @@
 import { useHotkey } from '@/lib/hotkeys'
 
-/** 1–5 picker. With `hotkeys`, digit keys 1–5 select (not while typing in an input). */
+/**
+ * 1–5 picker. With `hotkeys`, digit keys 1–5 select (not while typing in an input).
+ * `group` / `description` label those keys in the `?` overlay (e.g. group "Review", "Rate the day").
+ */
 export function RatingPicker({
   value,
   onChange,
   labels = ['1', '2', '3', '4', '5'],
   hotkeys = false,
+  group = 'Rating',
+  description = 'Rate',
   low,
   high,
 }: {
@@ -13,14 +18,16 @@ export function RatingPicker({
   onChange: (v: number) => void
   labels?: string[]
   hotkeys?: boolean
+  group?: string
+  description?: string
   low?: string
   high?: string
 }) {
-  useHotkey('1', () => onChange(1), 'Rate 1', { group: 'Rating', enabled: hotkeys })
-  useHotkey('2', () => onChange(2), 'Rate 2', { group: 'Rating', enabled: hotkeys })
-  useHotkey('3', () => onChange(3), 'Rate 3', { group: 'Rating', enabled: hotkeys })
-  useHotkey('4', () => onChange(4), 'Rate 4', { group: 'Rating', enabled: hotkeys })
-  useHotkey('5', () => onChange(5), 'Rate 5', { group: 'Rating', enabled: hotkeys })
+  useHotkey('1', () => onChange(1), `${description} 1`, { group, enabled: hotkeys })
+  useHotkey('2', () => onChange(2), `${description} 2`, { group, enabled: hotkeys })
+  useHotkey('3', () => onChange(3), `${description} 3`, { group, enabled: hotkeys })
+  useHotkey('4', () => onChange(4), `${description} 4`, { group, enabled: hotkeys })
+  useHotkey('5', () => onChange(5), `${description} 5`, { group, enabled: hotkeys })
   return (
     <div className="flex items-center gap-2">
       {low ? <span className="text-xs text-muted">{low}</span> : null}
