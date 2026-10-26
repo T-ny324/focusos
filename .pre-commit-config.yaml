@@ -1,0 +1,25 @@
+repos:
+  - repo: local
+    hooks:
+      - id: ruff
+        name: ruff (lint)
+        entry: uv run ruff check --fix
+        language: system
+        types: [python]
+      - id: ruff-format
+        name: ruff (format)
+        entry: uv run ruff format
+        language: system
+        types: [python]
+      - id: boundaries
+        name: module boundaries
+        entry: uv run python scripts/check_module_boundaries.py
+        language: system
+        pass_filenames: false
+        files: ^backend/
+      - id: prettier
+        name: prettier
+        entry: bash -c 'cd frontend && npx prettier --write "${@#frontend/}"' --
+        language: system
+        files: ^frontend/.*\.(ts|tsx|css|json|md)$
+        exclude: ^frontend/(node_modules|dist)/
