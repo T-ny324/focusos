@@ -1,0 +1,95 @@
+# Priority tracks. Edit freely; the seed loader only inserts keys that don't exist yet.
+# weekly_target_minutes: Tier 1 = 28h, Tier 2 = 13h, Tier 3 = 4h  (45h of a 48h weekly budget)
+tracks:
+  items:
+    # ---- Tier 1: job-search grind ----
+    - key: tradinginterview
+      name: TradingInterview courses
+      tier: 1
+      weight: 1.0
+      weekly_target_minutes: 600
+      url: https://tradinginterview.com
+      default_preset: deepwork
+      color: "#f59e0b"
+      description: Paid course modules — log module, % complete, time, notes. Manual only.
+    - key: probability
+      name: Probability questions
+      tier: 1
+      weight: 1.0
+      weekly_target_minutes: 360
+      default_preset: pomodoro
+      color: "#fb923c"
+    - key: brainteasers
+      name: Brainteasers & mental maths
+      tier: 1
+      weight: 0.9
+      weekly_target_minutes: 180
+      default_preset: pomodoro
+      color: "#f97316"
+    - key: leetcode
+      name: LeetCode / DSA (C++)
+      tier: 1
+      weight: 1.0
+      weekly_target_minutes: 360
+      url: https://leetcode.com
+      default_preset: pomodoro
+      color: "#ef4444"
+    - key: applications
+      name: Applications pipeline
+      tier: 1
+      weight: 0.9
+      weekly_target_minutes: 180
+      default_preset: deepwork
+      color: "#e11d48"
+    # ---- Tier 2: deep skills ----
+    - key: fpga
+      name: FPGA self-study
+      tier: 2
+      weight: 0.5
+      weekly_target_minutes: 240
+      default_preset: deepwork
+      color: "#3b82f6"
+    - key: quantum
+      name: Quantum engineering
+      tier: 2
+      weight: 0.5
+      weekly_target_minutes: 180
+      default_preset: deepwork
+      color: "#6366f1"
+    - key: dsp_projects
+      name: DSP projects
+      tier: 2
+      weight: 0.5
+      weekly_target_minutes: 180
+      default_preset: deepwork
+      color: "#0ea5e9"
+    - key: agentic_ai
+      name: Agentic AI
+      tier: 2
+      weight: 0.5
+      weekly_target_minutes: 180
+      default_preset: deepwork
+      color: "#14b8a6"
+    # ---- Tier 3: brain gym ----
+    - key: cube
+      name: Rubik's cube
+      tier: 3
+      weight: 0.2
+      weekly_target_minutes: 90
+      default_preset: free
+      color: "#22c55e"
+    - key: chess
+      name: Chess
+      tier: 3
+      weight: 0.2
+      weekly_target_minutes: 90
+      url: https://lichess.org
+      default_preset: free
+      color: "#84cc16"
+    - key: puzzles
+      name: Other puzzles
+      tier: 3
+      weight: 0.2
+      weekly_target_minutes: 60
+      default_preset: free
+      color: "#a3e635"

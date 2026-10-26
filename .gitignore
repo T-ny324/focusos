@@ -1,0 +1,30 @@
+# python
+__pycache__/
+*.pyc
+.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+*.egg-info/
+dist/
+build/
+
+# node
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# local data (the whole point: it stays on this machine)
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# secrets
+.env
+
+# os / editor
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/settings.json

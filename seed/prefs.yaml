@@ -1,0 +1,20 @@
+# User preferences (key -> JSON value). Editable in Settings; the seed only fills missing keys.
+prefs:
+  wake_time: "08:00"
+  sleep_time: "00:00"
+  plan_window: { start: "09:00", end: "23:00" }
+  shutdown_time: "22:30"
+  budget_minutes: { mon: 480, tue: 480, wed: 480, thu: 480, fri: 480, sat: 240, sun: 240 }
+  presets:
+    pomodoro: { work: 25, break: 5 }
+    deepwork: { work: 50, break: 10 }
+  default_preset_by_tier: { "1": pomodoro, "2": deepwork, "3": free }
+  tier_weights: { "1": 1.0, "2": 0.5, "3": 0.2 }
+  tier3_protected_minutes: 20
+  minimum_viable_day:
+    questions: { probability: 3, leetcode: 1 }
+    habits_all: true
+    focus_minutes: 0
+  daily_focus_target_minutes: 300
+  week_start: mon
+  theme: dark

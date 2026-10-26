@@ -1,0 +1,15 @@
+# Baseline habits. Delete or rename any of these in the app; the seed never re-adds a renamed one.
+habits:
+  items:
+    - name: Up by 08:00
+      cadence: daily
+    - name: No phone for the first hour
+      cadence: daily
+    - name: Exercise
+      cadence: daily
+      target_per_week: 5
+    - name: Evening shutdown done
+      cadence: daily
+      description: Rate the day, one lesson, tomorrow's top 3.
+    - name: Asleep by 00:00
+      cadence: daily
