@@ -55,7 +55,7 @@ class SessionCompleted(DomainEvent):
     plan_block_id: int | None
     planned_minutes: int | None
     actual_minutes: int
-    focus_rating: int
+    focus_rating: int | None
     outcome: SessionOutcome
     interruptions: int
     distractions: int

@@ -45,7 +45,22 @@ describe('streakSummary', () => {
   })
   it('finds longest and warning', () => {
     const s = streakSummary([item('x', 0), item('y', 4), item('z', 9, true)])
-    expect(s).toEqual({ active: 2, total: 3, longest: { name: 'z', streak: 9 }, warning: true })
+    expect(s).toEqual({
+      active: 2,
+      total: 3,
+      longest: { name: 'z', streak: 9, unit: 'd' },
+      warning: true,
+    })
+  })
+  it('never ranks weeks against days', () => {
+    const weekly = {
+      habit: { name: 'gym', cadence: 'daily', target_per_week: 5 },
+      streak: 3,
+      never_miss_twice_warning: false,
+    }
+    const daily = { habit: { name: 'read' }, streak: 2, never_miss_twice_warning: false }
+    expect(streakSummary([weekly, daily]).longest).toEqual({ name: 'read', streak: 2, unit: 'd' })
+    expect(streakSummary([weekly]).longest).toEqual({ name: 'gym', streak: 3, unit: 'w' })
   })
 })
 

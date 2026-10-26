@@ -10,7 +10,7 @@ import type { SessionOut, TimerPreset } from './types'
 export type SessionTiming = Pick<
   SessionOut,
   'state' | 'started_at' | 'paused_at' | 'paused_seconds' | 'ended_at' | 'preset'
->
+> & { planned_minutes?: number | null }
 
 export type TimerPhase = 'work' | 'overtime' | 'free'
 
@@ -20,8 +20,17 @@ function ms(value: Instant): number {
   return typeof value === 'number' ? value : new Date(value).getTime()
 }
 
-/** Planned work length in seconds; null for an open-ended (free) run. */
-export function plannedSeconds(session: Pick<SessionTiming, 'preset'>): number | null {
+/**
+ * Planned work length in seconds; null for an open-ended (free) run. A session started from a
+ * plan block carries `planned_minutes` (the block's length, or 5 for a smallest-next-action
+ * block) and that wins over the preset's work minutes.
+ */
+export function plannedSeconds(
+  session: Pick<SessionTiming, 'preset' | 'planned_minutes'>,
+): number | null {
+  if (session.planned_minutes != null && session.planned_minutes > 0) {
+    return session.planned_minutes * 60
+  }
   const { kind, work_minutes } = session.preset
   if (kind === 'free' || work_minutes === null) return null
   return work_minutes * 60

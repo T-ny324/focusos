@@ -94,7 +94,7 @@ export function TodayPage() {
           sub={
             streaks
               ? streaks.longest
-                ? `longest ${streaks.longest.streak} · ${streaks.longest.name}`
+                ? `longest ${streaks.longest.streak}${streaks.longest.unit} · ${streaks.longest.name}`
                 : 'no active streaks'
               : DASH
           }
@@ -126,7 +126,7 @@ export function TodayPage() {
                 <p className="text-xs text-muted">
                   Morning plan:{' '}
                   <Link to="/review#morning" className="hover:underline">
-                    pick today's blocks in under 2 minutes
+                    set today's top 3 in under 2 minutes
                   </Link>
                 </p>
               </div>

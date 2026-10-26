@@ -131,3 +131,16 @@ export function nextOrder(items: ReadonlyArray<{ order: number }>): number {
   for (const i of items) if (i.order > max) max = i.order
   return max + 1
 }
+
+/** Monday..Sunday day keys of the ISO week containing `dayKey` ("YYYY-MM-DD"). */
+export function isoWeekBounds(dayKey: string): { start: string; end: string } {
+  const [y, m, d] = dayKey.split('-').map(Number)
+  const date = new Date(Date.UTC(y, m - 1, d))
+  const dow = (date.getUTCDay() + 6) % 7 // Monday = 0
+  const monday = new Date(date)
+  monday.setUTCDate(date.getUTCDate() - dow)
+  const sunday = new Date(monday)
+  sunday.setUTCDate(monday.getUTCDate() + 6)
+  const key = (x: Date) => x.toISOString().slice(0, 10)
+  return { start: key(monday), end: key(sunday) }
+}

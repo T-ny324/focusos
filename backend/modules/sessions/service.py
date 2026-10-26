@@ -24,7 +24,7 @@ from backend.core.clock import DayKey, day_key_for, ensure_utc, local_hour_dow, 
 from backend.core.domain_events import DistractionLogged, SessionCompleted, SessionStarted
 from backend.core.events import bus
 from backend.core.prefs import PrefsService
-from backend.core.types import PresetKind, SessionState
+from backend.core.types import PresetKind, SessionOutcome, SessionState
 from backend.modules.sessions import schemas
 from backend.modules.sessions.models import Distraction, FocusSession
 
@@ -230,7 +230,7 @@ class SessionsService:
             raise SessionStateError(
                 f"session {row.id} is {row.state.value}; distractions need an open session"
             )
-        distraction = Distraction(at=now_utc(), note=data.note)
+        distraction = Distraction(at=now_utc(), note=data.note.strip() or "distraction")
         row.distractions.append(distraction)
         self.session.commit()
         bus.publish(
@@ -252,6 +252,8 @@ class SessionsService:
         wall_seconds = (ended_at - row.started_at).total_seconds()
         row.actual_minutes = max(1, round((wall_seconds - row.paused_seconds) / 60))
         row.ended_at = ended_at
+        if data.focus_rating is None and data.outcome != SessionOutcome.ABANDONED:
+            raise SessionValidationError("focus_rating is required unless the outcome is abandoned")
         row.focus_rating = data.focus_rating
         row.outcome = data.outcome
         row.interruptions = data.interruptions
@@ -313,6 +315,26 @@ class SessionsService:
             .order_by(FocusSession.started_at, FocusSession.id)
         )
         return [self._out(row) for row in self.session.scalars(stmt).all()]
+
+    def by_track(self, start: DayKey, end: DayKey) -> list[schemas.TrackMinutes]:
+        """Finished-session minutes and counts per track over [start, end], most minutes first.
+        The Tracks page uses this for "focus this week" (module-progress logs are separate)."""
+        minutes = func.coalesce(func.sum(FocusSession.actual_minutes), 0).label("minutes")
+        count = func.count(FocusSession.id).label("sessions")
+        stmt = (
+            select(FocusSession.track_key, minutes, count)
+            .where(
+                FocusSession.state == SessionState.FINISHED,
+                FocusSession.day_key >= start,
+                FocusSession.day_key <= end,
+            )
+            .group_by(FocusSession.track_key)
+            .order_by(minutes.desc(), FocusSession.track_key)
+        )
+        return [
+            schemas.TrackMinutes(track_key=track_key, minutes=int(total or 0), sessions=int(n))
+            for track_key, total, n in self.session.execute(stmt)
+        ]
 
     def minutes_by_track(self, start: DayKey, end: DayKey) -> dict[str, int]:
         """Used by planner (weekly target progress) and review. Finished sessions only."""

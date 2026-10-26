@@ -120,7 +120,7 @@ function ShutdownForm({
       },
       {
         onSuccess: () => {
-          toast('Shutdown done. Backup written.', 'ok')
+          toast('Shutdown done.', 'ok')
           onDone()
         },
       },

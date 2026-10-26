@@ -8,16 +8,25 @@ export interface TrackMinutesLike {
 }
 
 export interface StreakItemLike {
-  habit: { name: string }
+  habit: { name: string; cadence?: string; target_per_week?: number }
   streak: number
   never_miss_twice_warning: boolean
 }
 
+export type StreakUnit = 'd' | 'w'
+
 export interface StreakSummary {
   active: number
   total: number
-  longest: { name: string; streak: number } | null
+  /** Longest current streak. Daily habits count days; weekly-target habits count weeks, so the
+   *  two are never ranked against each other: daily wins when any daily streak exists. */
+  longest: { name: string; streak: number; unit: StreakUnit } | null
   warning: boolean
+}
+
+export function streakUnit(habit: StreakItemLike['habit']): StreakUnit {
+  const daily = (habit.cadence ?? 'daily') === 'daily' && (habit.target_per_week ?? 7) === 7
+  return daily ? 'd' : 'w'
 }
 
 /** Minutes of today's focus spent in tracks of the given tier (unknown tracks count for nothing). */
@@ -43,9 +52,13 @@ export function streakSummary(items: readonly StreakItemLike[]): StreakSummary {
   for (const it of items) {
     if (it.streak >= 1) active += 1
     if (it.never_miss_twice_warning) warning = true
-    if (it.streak >= 1 && (longest === null || it.streak > longest.streak)) {
-      longest = { name: it.habit.name, streak: it.streak }
-    }
+    if (it.streak < 1) continue
+    const unit = streakUnit(it.habit)
+    const better =
+      longest === null ||
+      (unit === 'd' && longest.unit === 'w') ||
+      (unit === longest.unit && it.streak > longest.streak)
+    if (better) longest = { name: it.habit.name, streak: it.streak, unit }
   }
   return { active, total: items.length, longest, warning }
 }

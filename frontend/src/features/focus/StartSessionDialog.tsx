@@ -70,7 +70,7 @@ export function StartSessionDialog({
   if (inline) {
     return (
       <Card title="Start a session">
-        <StartSessionForm inline prefill={prefill} onStarted={onStarted} />
+        <StartSessionForm prefill={prefill} onStarted={onStarted} />
       </Card>
     )
   }
@@ -82,12 +82,10 @@ export function StartSessionDialog({
 }
 
 function StartSessionForm({
-  inline = false,
   prefill,
   onStarted,
   onClose,
 }: {
-  inline?: boolean
   prefill?: StartSessionPrefill
   onStarted?: (session: SessionOut) => void
   onClose?: () => void
@@ -157,9 +155,6 @@ function StartSessionForm({
   }
 
   useFocusHotkey('mod+enter', () => submit(), 'Start session', { whileTyping: true })
-  useFocusHotkey('s', () => intentionRef.current?.focus(), 'Start a session', {
-    enabled: inline,
-  })
 
   return (
     <form onSubmit={submit} className="space-y-3">

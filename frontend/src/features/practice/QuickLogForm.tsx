@@ -207,13 +207,12 @@ export function QuickLogForm({ onLogged, autoFocus = true, editing }: QuickLogFo
       return
     }
     const timeText = form.timeText.trim()
-    let minutes = parseMinutes(timeText)
+    const minutes = parseMinutes(timeText)
     if (timeText && minutes === null) {
       setError('Minutes must be a number (4.5) or mm:ss (3:12).')
       timeRef.current?.focus()
       return
     }
-    if (minutes === null && !editing) minutes = stopwatchMinutes(stopwatch.elapsedSeconds)
 
     const body: QuestionCreate = {
       kind: form.kind,
@@ -282,6 +281,20 @@ export function QuickLogForm({ onLogged, autoFocus = true, editing }: QuickLogFo
       >
         reset
       </button>
+      {fill !== null ? (
+        <>
+          {' · '}
+          <button
+            type="button"
+            tabIndex={-1}
+            className="underline hover:text-fg"
+            title="Copy the stopwatch into the minutes field"
+            onClick={() => patch({ timeText: String(fill) })}
+          >
+            use {fill}
+          </button>
+        </>
+      ) : null}
     </span>
   )
 
@@ -367,7 +380,7 @@ export function QuickLogForm({ onLogged, autoFocus = true, editing }: QuickLogFo
             inputMode="decimal"
             value={form.timeText}
             onChange={(e) => patch({ timeText: e.target.value })}
-            placeholder={fill === null ? 'min' : String(fill)}
+            placeholder="min"
             autoComplete="off"
             className={`${inputClass} font-mono`}
           />

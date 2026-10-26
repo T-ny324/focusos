@@ -1,6 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useToast } from '@/components/ui'
 import { api, qs } from '@/lib/api'
+import { todayKey } from '@/lib/time'
+import { isoWeekBounds } from './progress'
 import type {
   CurriculumItemCreate,
   CurriculumItemOut,
@@ -132,4 +134,20 @@ export function useSetProgress() {
       api.post<CurriculumItemOut>(`/tracks/items/${id}/progress`, body),
     'Could not log progress',
   )
+}
+
+export interface TrackSessionMinutes {
+  track_key: string
+  minutes: number
+  sessions: number
+}
+
+/** Finished focus-session minutes per track for the ISO week of `dayKey` (default: today). */
+export function useWeekSessionMinutes(dayKey?: string) {
+  const { start, end } = isoWeekBounds(dayKey ?? todayKey())
+  return useQuery({
+    queryKey: [...trackKeys.all, 'week-sessions', start, end] as const,
+    queryFn: () => api.get<TrackSessionMinutes[]>(`/sessions/by-track${qs({ start, end })}`),
+    staleTime: 30_000,
+  })
 }

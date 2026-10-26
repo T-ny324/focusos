@@ -126,7 +126,9 @@ def _stats(habit: Habit, check_days: set[DayKey], today: DayKey) -> _Stats:
         current, longest, checks_this_week = _weekly_runs(check_days, today, habit.target_per_week)
         missed_yesterday = False
         days_left = 7 - weekday(today)  # including today
-        warning = not checked_today and (habit.target_per_week - checks_this_week) > days_left
+        needed = habit.target_per_week - checks_this_week
+        # warn as soon as every remaining day (today included) must be checked to hit the target
+        warning = not checked_today and needed > 0 and needed >= days_left
     return _Stats(
         current_streak=current,
         longest_streak=longest,
@@ -184,6 +186,8 @@ class HabitsService:
         """Idempotent. Publishes HabitChecked (only when a row was actually inserted)."""
         habit = self.get(habit_id)
         day = _normalise_day_key(day_key)
+        if day > today_key():
+            raise ValueError(f"cannot check a habit for a future day ({day})")
         if self._find_check(habit_id, day) is None:
             self.session.add(HabitCheck(habit_id=habit_id, day_key=day, checked_at=now_utc()))
             self.session.commit()

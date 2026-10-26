@@ -30,7 +30,9 @@ class SessionUpdate(BaseModel):
 
 
 class SessionFinish(BaseModel):
-    focus_rating: int = Field(ge=1, le=5)
+    focus_rating: int | None = Field(
+        default=None, ge=1, le=5, description="Required unless outcome is abandoned"
+    )
     outcome: SessionOutcome
     interruptions: int = Field(default=0, ge=0)
     notes: str | None = None
@@ -38,7 +40,7 @@ class SessionFinish(BaseModel):
 
 
 class DistractionCreate(BaseModel):
-    note: str = Field(min_length=1, max_length=200)
+    note: str = Field(default="", max_length=200, description="Empty = just 'distraction'")
 
 
 class DistractionOut(BaseModel):

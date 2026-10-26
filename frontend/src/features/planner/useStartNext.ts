@@ -1,12 +1,14 @@
+import { useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import { useToast } from '@/components/ui'
-import { useCurrentSession } from '@/features/focus'
+import { focusKeys, useCurrentSession } from '@/features/focus'
 import { useNextBlock, usePlan, useStartBlock } from './api'
 import type { BlockOut } from './types'
 
 /** Shared by the big button and the global `s` hotkey: the next block, why it can't start, and start. */
 export function useStartNext() {
   const navigate = useNavigate()
+  const qc = useQueryClient()
   const { toast } = useToast()
   const next = useNextBlock()
   const plan = usePlan()
@@ -23,8 +25,10 @@ export function useStartNext() {
   const run = () => {
     if (!block || start.isPending) return
     start.mutate(block.id, {
-      onSuccess: (b) => {
+      onSuccess: async (b) => {
         toast(`Started: ${b.action}`, 'ok')
+        // the Focus page reads the current session from cache: refresh it before we land there
+        await qc.refetchQueries({ queryKey: focusKeys.current })
         navigate('/focus')
       },
     })

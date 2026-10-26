@@ -153,3 +153,63 @@ def test_mvd_and_shutdown_observation(client: TestClient) -> None:
     assert "2 questions" in observation["payload"]["text"]
     runs = _json(client.get("/api/agents/runs"))
     assert runs and runs[0]["provider"] == "none" and runs[0]["prompt_version"] == "v1"
+
+
+def test_abandoned_session_needs_no_rating_and_returns_block_to_planned(client: TestClient) -> None:
+    plan = _plan(client)
+    first = plan["blocks"][0]
+    started = _json(client.post(f"/api/planner/blocks/{first['id']}/start"))
+    sid = started["session_id"]
+    # done without a rating is refused; abandoned without a rating is fine
+    assert client.post(f"/api/sessions/{sid}/finish", json={"outcome": "done"}).status_code == 422
+    finished = _json(client.post(f"/api/sessions/{sid}/finish", json={"outcome": "abandoned"}))
+    assert finished["focus_rating"] is None
+    blocks = _json(client.get("/api/planner/plan"))["blocks"]
+    assert blocks[0]["status"] == "planned" and blocks[0]["session_id"] is None
+    stats = _json(client.get("/api/planner/stats"))
+    assert stats["done"] == 0 and stats["partial"] == 0 and stats["completion_rate"] == 0.0
+
+
+def test_proposal_decision_is_atomic_against_a_stale_session(client: TestClient) -> None:
+    import pytest
+
+    from backend.core.db import session_factory
+    from backend.modules.agents.models import Proposal
+    from backend.modules.agents.schemas import DecideRequest
+    from backend.modules.agents.service import AgentsService, ProposalStateError
+
+    plan = _plan(client)
+    stuck = plan["blocks"][1]
+    _json(client.post(f"/api/planner/blocks/{stuck['id']}/skip", json={"reason": "tired"}))
+    proposal_id = _json(client.get("/api/agents/proposals?status=proposed"))[0]["id"]
+
+    stale = session_factory()()
+    fresh = session_factory()()
+    try:
+        assert stale.get(Proposal, proposal_id) is not None  # loaded while still proposed
+        AgentsService(fresh).decide(proposal_id, DecideRequest(accept=False))
+        with pytest.raises(ProposalStateError, match="already rejected"):
+            AgentsService(stale).decide(proposal_id, DecideRequest(accept=True))
+    finally:
+        stale.close()
+        fresh.close()
+    # nothing was applied: the plan has only the two original blocks
+    assert len(_json(client.get("/api/planner/plan"))["blocks"]) == 2
+
+
+def test_sessions_by_track_and_future_habit_check(client: TestClient) -> None:
+    day = _day(client)
+    sid = _json(
+        client.post(
+            "/api/sessions",
+            json={"track_key": "leetcode", "intention": "two-sum", "preset": {"kind": "pomodoro"}},
+        )
+    )["id"]
+    _json(client.post(f"/api/sessions/{sid}/finish", json={"focus_rating": 3, "outcome": "done"}))
+    by_track = _json(client.get(f"/api/sessions/by-track?start={day}&end={day}"))
+    assert by_track == [{"track_key": "leetcode", "minutes": 1, "sessions": 1}]
+    habit_id = _json(client.get("/api/habits"))[0]["id"]
+    assert (
+        client.post(f"/api/habits/{habit_id}/check", json={"day_key": "2099-01-01"}).status_code
+        == 422
+    )

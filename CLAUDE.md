@@ -8,7 +8,7 @@ Approved plan: `~/.claude/plans/peaceful-crafting-clover.md`.
 | Milestone | State | Notes |
 |---|---|---|
 | M0 skeleton & contracts | **done** | app boots, empty Today, `make check` green, seed loader |
-| M1 daily-use MVP | **integration** | all 7 backend modules + 8 frontend features built; Today composition + review pass in progress |
+| M1 daily-use MVP | **done** | 7 backend modules, 9 frontend features, reviewer findings fixed, `make check` green |
 | M2 learning engine | — | SRS, curricula/projects, applications, brain gym, rule-based planner |
 | M3 self-knowledge | — | profile analytics, weekly review, export |
 | M4 agents | — | planner/review/profiler/curriculum agents, Anthropic backend |
@@ -153,5 +153,14 @@ another module; they list such needs under "Needs from integration".
 - 2026-10-26 **Sessions stays a leaf**: `TodaySummary` has no tier field; consumers map `by_track` → tier via tracks.
 - 2026-10-26 **Frontend feature boundary**: features import each other only via `index.ts`; shared hooks that several
   features need (`useTracks`, `usePrefs`) were created before the parallel build so nobody waited on anyone.
+- 2026-10-26 **Review fixes that changed rules**: an *abandoned* session puts its block back to `planned` with
+  no credit (partial = half, disclosed); skipped blocks can never be deleted by the editor (evidence);
+  a block may cross midnight if it ends before the 04:00 rollover and pre-rollover times sort last;
+  `get_plan`/`next_block`/`skip_block` self-heal an `active` block whose session already finished;
+  proposal decisions are an atomic `UPDATE … WHERE status='proposed'`; weekly never-miss-twice warns
+  as soon as every remaining day must be checked (`>=`); `focus_rating` is optional only for abandoned
+  sessions; a distraction may be logged with an empty note ("distraction"); the quick-log stopwatch
+  never auto-fills minutes (explicit "use"); the Tracks table's "this week" is focus-session time via
+  `GET /api/sessions/by-track`, module-log minutes stay on the TradingInterview panel.
 - 2026-10-26 **Commits while builders are active skip pre-commit** (`--no-verify`): the hook's stash/restore races
   with files other agents are writing. `make check` is the gate instead.

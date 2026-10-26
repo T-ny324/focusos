@@ -149,7 +149,7 @@ def test_save_updates_blocks_in_place_and_preserves_progress(
     assert _events(PlanCreated) == []  # an update publishes nothing
 
 
-def test_save_drops_missing_planned_and_skipped_but_keeps_progress(
+def test_save_drops_missing_planned_but_keeps_skipped_and_progress(
     svc: PlannerService, seeded: Session
 ) -> None:
     plan = save(
@@ -168,15 +168,23 @@ def test_save_drops_missing_planned_and_skipped_but_keeps_progress(
 
     out = save(svc, block("15:00", "16:00"))  # mentions none of the existing blocks
     statuses = {b.id: b.status for b in out.blocks}
-    assert ids[0] not in statuses and ids[1] not in statuses
+    assert ids[0] not in statuses  # untouched planned block: dropped
+    assert statuses[ids[1]] == BlockStatus.SKIPPED  # a skip is evidence: kept
     assert statuses[ids[2]] == BlockStatus.DONE
     assert statuses[ids[3]] == BlockStatus.ACTIVE
     assert statuses[ids[4]] == BlockStatus.PARTIAL
-    assert [b.start_time for b in out.blocks] == [time(11), time(12), time(13), time(15)]
-    assert [b.order for b in out.blocks] == [0, 1, 2, 3]
-    assert out.blocks[3].status == BlockStatus.PLANNED
+    assert [b.start_time for b in out.blocks] == [
+        time(10),
+        time(11),
+        time(12),
+        time(13),
+        time(15),
+    ]
+    assert [b.order for b in out.blocks] == [0, 1, 2, 3, 4]
+    assert out.blocks[4].status == BlockStatus.PLANNED
     assert out.status == PlanStatus.ACTIVE
-    assert seeded.get(PlanBlock, ids[0]) is None and seeded.get(PlanBlock, ids[1]) is None
+    assert seeded.get(PlanBlock, ids[0]) is None
+    assert seeded.get(PlanBlock, ids[1]) is not None  # skipped rows survive the editor
 
 
 def test_save_empty_payload_clears_planned_blocks(svc: PlannerService) -> None:
@@ -501,7 +509,7 @@ def test_session_completed_marks_block_done_and_publishes(
     assert event.day_key == DAY
 
 
-def test_session_completed_partial_outcomes_close_the_plan(
+def test_session_completed_partial_earns_half_and_abandoned_goes_back_to_planned(
     svc: PlannerService, seeded: Session, clock: FakeClock
 ) -> None:
     register_events(bus)
@@ -515,10 +523,13 @@ def test_session_completed_partial_outcomes_close_the_plan(
     seeded.expire_all()
     after = svc.get_plan()
     assert after is not None
-    assert [b.status for b in after.blocks] == [BlockStatus.PARTIAL, BlockStatus.PARTIAL]
-    assert [b.actual_minutes for b in after.blocks] == [10, 3]
-    assert after.status == PlanStatus.CLOSED
-    assert [e.partial for e in _events(BlockCompleted)] == [True, True]
+    # abandoned = no credit: the block is planned again (redo it, or skip it with a reason)
+    assert [b.status for b in after.blocks] == [BlockStatus.PARTIAL, BlockStatus.PLANNED]
+    assert [b.actual_minutes for b in after.blocks] == [10, None]
+    assert after.blocks[1].session_id is None
+    assert after.status == PlanStatus.ACTIVE
+    assert [e.partial for e in _events(BlockCompleted)] == [True]
+    assert svc.completion_stats(after.day_key, after.day_key).completion_rate == 0.25
 
 
 def test_session_completed_ignores_unlinked_and_inactive_blocks(
@@ -699,3 +710,34 @@ def test_completion_stats_maths(svc: PlannerService, seeded: Session) -> None:
 def test_generate_draft_is_m2(svc: PlannerService) -> None:
     with pytest.raises(NotImplementedError, match="M2"):
         svc.generate_draft(schemas.GenerateRequest())
+
+
+# --- review fixes (M1) ---------------------------------------------------------------------
+
+
+def test_blocks_before_the_rollover_hour_come_last_and_may_cross_midnight(
+    svc: PlannerService,
+) -> None:
+    plan = save(svc, block("01:30", "02:00"), block("23:30", "01:00"), block("09:00", "10:00"))
+    assert [b.start_time for b in plan.blocks] == [time(9), time(23, 30), time(1, 30)]
+    assert [b.planned_minutes for b in plan.blocks] == [60, 90, 30]
+    nxt = svc.next_block()
+    assert nxt.block is not None and nxt.block.start_time == time(9)
+    with pytest.raises(ValueError, match="after start_time"):
+        save(svc, block("23:30", "05:00"))  # ends after the 04:00 rollover: next logical day
+
+
+def test_get_plan_heals_an_active_block_whose_session_already_finished(
+    svc: PlannerService, seeded: Session, clock: FakeClock
+) -> None:
+    # no register_events(bus): the SessionCompleted handler is "lost", as after a crash
+    plan = save(svc, block("10:00", "11:00"))
+    started = svc.start_block(plan.blocks[0].id)
+    clock.advance(minutes=25)
+    _finish(seeded, _sid(started), SessionOutcome.DONE)
+    seeded.expire_all()
+    healed = svc.get_plan()
+    assert healed is not None
+    assert healed.blocks[0].status == BlockStatus.DONE
+    assert healed.blocks[0].actual_minutes == 25
+    assert [e.partial for e in _events(BlockCompleted)] == [False]

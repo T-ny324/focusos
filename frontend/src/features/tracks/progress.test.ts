@@ -13,6 +13,7 @@ import {
   sortItems,
   tierColorClass,
   tierDotClass,
+  isoWeekBounds,
 } from './progress'
 import type { Track } from './types'
 
@@ -203,5 +204,13 @@ describe('sortItems / nextOrder', () => {
   it('suggests max order + 1, or 0 when empty', () => {
     expect(nextOrder([])).toBe(0)
     expect(nextOrder([{ order: 0 }, { order: 4 }, { order: 2 }])).toBe(5)
+  })
+})
+
+describe('isoWeekBounds', () => {
+  it('returns Monday..Sunday of the ISO week', () => {
+    expect(isoWeekBounds('2026-10-26')).toEqual({ start: '2026-10-26', end: '2026-11-01' })
+    expect(isoWeekBounds('2026-11-01')).toEqual({ start: '2026-10-26', end: '2026-11-01' })
+    expect(isoWeekBounds('2026-10-28')).toEqual({ start: '2026-10-26', end: '2026-11-01' })
   })
 })

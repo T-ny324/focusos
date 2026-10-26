@@ -21,8 +21,10 @@ import json
 import logging
 from collections.abc import Mapping
 from time import perf_counter
+from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, update
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session, selectinload
 
 from backend.core.clock import day_key_for, now_utc
@@ -192,13 +194,23 @@ class AgentsService:
         row = self.session.get(Proposal, proposal_id)
         if row is None:
             raise ProposalNotFoundError(proposal_id)
-        if row.status != ProposalStatus.PROPOSED:
-            raise ProposalStateError(f"proposal {proposal_id} is already {row.status.value}")
+        new_status = ProposalStatus.ACCEPTED if data.accept else ProposalStatus.REJECTED
+        values: dict[str, Any] = {"status": new_status, "decided_at": now_utc()}
         if data.edited_payload is not None:
-            row.payload = data.edited_payload
-        row.decided_at = now_utc()
-        row.status = ProposalStatus.ACCEPTED if data.accept else ProposalStatus.REJECTED
+            values["payload"] = data.edited_payload
+        # Atomic claim: only one decision can move the row out of `proposed`, however many
+        # tabs or double-clicks race for it. Losers see the row's final status in the 409.
+        result = self.session.execute(
+            update(Proposal)
+            .where(Proposal.id == proposal_id, Proposal.status == ProposalStatus.PROPOSED)
+            .values(**values)
+        )
+        assert isinstance(result, CursorResult)  # DML always yields a CursorResult
+        claimed = result.rowcount
         self.session.commit()  # the decision is durable even if applying fails
+        self.session.refresh(row)
+        if claimed != 1:
+            raise ProposalStateError(f"proposal {proposal_id} is already {row.status.value}")
 
         if data.accept:
             try:

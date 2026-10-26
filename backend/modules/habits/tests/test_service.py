@@ -171,8 +171,8 @@ def test_weekly_cadence_habit_uses_week_streak(db: Session, freeze: Freeze) -> N
     assert (s.current_streak, s.longest_streak, s.checks_this_week) == (2, 2, 0)
     item = item_of(svc, h.id)
     assert item.missed_yesterday is False
-    # Sunday, target 1, one day left: still achievable → no warning
-    assert item.never_miss_twice_warning is False
+    # Sunday, target 1, one day left: it must happen today → warn
+    assert item.never_miss_twice_warning is True
 
 
 def test_weekly_target_warning_maths(db: Session, freeze: Freeze) -> None:
@@ -183,8 +183,11 @@ def test_weekly_target_warning_maths(db: Session, freeze: Freeze) -> None:
     assert item_of(svc, h.id).never_miss_twice_warning is True  # need 5 > 4
     assert svc.never_miss_twice_flags() == [h.id]
 
-    svc.check(h.id, MON)  # need 4, 4 days left → still possible
+    svc.check(h.id, MON)  # need 4, 4 days left → only if every remaining day is checked → warn
+    assert item_of(svc, h.id).never_miss_twice_warning is True
+    svc.check(h.id, "2026-10-20")  # need 3, 4 days left → one spare day → no warning
     assert item_of(svc, h.id).never_miss_twice_warning is False
+    svc.uncheck(h.id, "2026-10-20")
 
     svc.uncheck(h.id, MON)
     assert svc.check(h.id).never_miss_twice_warning is False  # today checked → never warn

@@ -13,7 +13,7 @@ import {
   tierColorClass,
 } from './progress'
 import { TrackBadge } from './TrackBadge'
-import type { Tier, Track, TrackProgress, TrackUpdate } from './types'
+import type { Tier, Track, TrackUpdate } from './types'
 
 const PRESETS = PRESET_OPTIONS.map((o) => ({ value: o.value, label: o.label }))
 const TIERS: Array<{ value: string; label: string }> = [1, 2, 3].map((t) => ({
@@ -23,11 +23,17 @@ const TIERS: Array<{ value: string; label: string }> = [1, 2, 3].map((t) => ({
 const cellInput = 'py-1 text-xs'
 
 /** Priority tracks grouped by tier; weight, weekly target and preset edit inline (PATCH /tracks/{key}). */
-export function TracksTable({ tracks, progress }: { tracks: Track[]; progress: TrackProgress[] }) {
+export function TracksTable({
+  tracks,
+  sessionMinutes,
+}: {
+  tracks: Track[]
+  /** finished focus-session minutes this ISO week, by track key */
+  sessionMinutes: Map<string, number>
+}) {
   const update = useUpdateTrack()
   const { toast } = useToast()
   const [newOpen, setNewOpen] = useState(false)
-  const byKey = new Map(progress.map((p) => [p.track_key, p]))
 
   const save = (track: Track, patch: TrackUpdate, what: string) =>
     update.mutate(
@@ -75,7 +81,12 @@ export function TracksTable({ tracks, progress }: { tracks: Track[]; progress: T
                 </td>
               </tr>
               {g.tracks.map((t) => (
-                <TrackRow key={t.key} track={t} progress={byKey.get(t.key)} onSave={save} />
+                <TrackRow
+                  key={t.key}
+                  track={t}
+                  weekMinutes={sessionMinutes.get(t.key) ?? 0}
+                  onSave={save}
+                />
               ))}
             </Fragment>
           ))}
@@ -90,7 +101,7 @@ export function TracksTable({ tracks, progress }: { tracks: Track[]; progress: T
       </table>
       <p className="mt-3 text-xs text-muted">
         Weight 0–1 feeds the planner; targets accept h:mm, “4h 30m” or minutes. Edits save on Enter
-        or blur. “This week” counts minutes logged on curriculum items this ISO week.
+        or blur. “This week” is finished focus-session time this ISO week (Mon–Sun).
       </p>
       <NewTrackDialog open={newOpen} onClose={() => setNewOpen(false)} />
     </Card>
@@ -99,17 +110,15 @@ export function TracksTable({ tracks, progress }: { tracks: Track[]; progress: T
 
 function TrackRow({
   track,
-  progress,
+  weekMinutes,
   onSave,
 }: {
   track: Track
-  progress: TrackProgress | undefined
+  weekMinutes: number
   onSave: (track: Track, patch: TrackUpdate, what: string) => void
 }) {
   const weekPct =
-    progress && progress.weekly_target_minutes > 0
-      ? (progress.minutes_this_week / progress.weekly_target_minutes) * 100
-      : 0
+    track.weekly_target_minutes > 0 ? (weekMinutes / track.weekly_target_minutes) * 100 : 0
   return (
     <tr className="border-t border-border/60 align-middle">
       <td className="py-1 pr-2">
@@ -140,16 +149,12 @@ function TrackRow({
         />
       </td>
       <td className="py-1 pr-3">
-        {progress ? (
-          <div className="flex items-center gap-2">
-            <Bar pct={weekPct} tone={weekPct >= 100 ? 'ok' : 'accent'} className="w-16 shrink-0" />
-            <span className="truncate font-mono text-xs text-muted">
-              {formatMinutesVsTarget(progress.minutes_this_week, progress.weekly_target_minutes)}
-            </span>
-          </div>
-        ) : (
-          <span className="text-xs text-muted">—</span>
-        )}
+        <div className="flex items-center gap-2">
+          <Bar pct={weekPct} tone={weekPct >= 100 ? 'ok' : 'accent'} className="w-16 shrink-0" />
+          <span className="truncate font-mono text-xs text-muted">
+            {formatMinutesVsTarget(weekMinutes, track.weekly_target_minutes)}
+          </span>
+        </div>
       </td>
       <td className="py-1 pr-2">
         <Select

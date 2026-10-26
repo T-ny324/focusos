@@ -99,6 +99,15 @@ def today_summary(session: SessionDep, day_key: DayKeyQuery = None) -> schemas.T
     return SessionsService(session).today_summary(_day(day_key, today_key(), "day_key"))
 
 
+@router.get("/by-track", response_model=list[schemas.TrackMinutes])
+def by_track(
+    session: SessionDep, start: DayKeyQuery = None, end: DayKeyQuery = None
+) -> list[schemas.TrackMinutes]:
+    """Finished-session minutes per track over [start, end] (inclusive; both default to today)."""
+    start_key, end_key = _range(start, end)
+    return SessionsService(session).by_track(start_key, end_key)
+
+
 @router.get("/heatmap", response_model=list[schemas.HourDowCell])
 def heatmap(
     session: SessionDep, start: DayKeyQuery = None, end: DayKeyQuery = None

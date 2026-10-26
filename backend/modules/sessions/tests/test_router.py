@@ -109,10 +109,11 @@ def test_current_distractions_hotkey_endpoint(client: TestClient, clock: FakeClo
     sid = client.post(BASE, json=start_payload()).json()["id"]
     r = client.post(f"{BASE}/current/distractions", json={"note": "twitter"})
     assert r.status_code == 201 and r.json()["session_id"] == sid
-    assert client.post(f"{BASE}/current/distractions", json={"note": ""}).status_code == 422
+    blank = client.post(f"{BASE}/current/distractions", json={"note": ""})
+    assert blank.status_code == 201 and blank.json()["note"] == "distraction"  # one keystroke
     client.post(f"{BASE}/{sid}/pause")
     assert client.post(f"{BASE}/current/distractions", json={"note": "still"}).status_code == 201
-    assert len(client.get(f"{BASE}/{sid}").json()["distractions"]) == 2
+    assert len(client.get(f"{BASE}/{sid}").json()["distractions"]) == 3
 
 
 def test_404_for_unknown_ids(client: TestClient, clock: FakeClock) -> None:

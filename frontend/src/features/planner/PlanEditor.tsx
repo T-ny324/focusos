@@ -255,7 +255,7 @@ export function PlanEditor({ dayKey, plan, tracks, windowStart, presets }: PlanE
             ) : null}
             {rows.map((r, i) => {
               const editable = isEditable(r.status)
-              const deletable = r.status === 'planned' || r.status === 'skipped'
+              const deletable = r.status === 'planned'
               return (
                 <div key={r.key} data-row={r.key} className="border-t border-border py-1.5">
                   <div className={GRID}>
@@ -319,7 +319,11 @@ export function PlanEditor({ dayKey, plan, tracks, windowStart, presets }: PlanE
                       type="button"
                       disabled={!deletable}
                       aria-label={`Delete row ${i + 1}`}
-                      title={deletable ? 'Delete block' : 'Started or finished blocks are kept'}
+                      title={
+                        deletable
+                          ? 'Delete block'
+                          : 'Skipped, started and finished blocks stay on record'
+                      }
                       className="rounded px-1 text-lg leading-none text-muted hover:text-bad disabled:opacity-30 disabled:hover:text-muted"
                       onClick={() => setRows((cur) => cur.filter((x) => x.key !== r.key))}
                     >

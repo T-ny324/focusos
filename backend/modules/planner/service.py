@@ -56,13 +56,18 @@ from backend.core.types import (
     PresetKind,
     QuestionKind,
     SessionOutcome,
+    SessionState,
 )
 from backend.modules.habits.service import HabitsService
 from backend.modules.planner import schemas
 from backend.modules.planner.models import Plan, PlanBlock
 from backend.modules.practice.service import PracticeService
 from backend.modules.sessions.schemas import SessionStart, TimerPreset
-from backend.modules.sessions.service import SessionsService, SessionStateError
+from backend.modules.sessions.service import (
+    SessionNotFoundError,
+    SessionsService,
+    SessionStateError,
+)
 from backend.modules.tracks.service import TrackNotFoundError, TracksService
 
 logger = logging.getLogger(__name__)
@@ -76,7 +81,8 @@ DEFAULT_MVD: dict[str, Any] = {
 TERMINAL_STATUSES: frozenset[BlockStatus] = frozenset(
     {BlockStatus.DONE, BlockStatus.PARTIAL, BlockStatus.SKIPPED}
 )
-DROPPABLE_STATUSES: frozenset[BlockStatus] = frozenset({BlockStatus.PLANNED, BlockStatus.SKIPPED})
+DROPPABLE_STATUSES: frozenset[BlockStatus] = frozenset({BlockStatus.PLANNED})
+"""Only untouched blocks may be dropped by the editor: a skip is evidence and stays on record."""
 
 
 class PlannerError(Exception):
@@ -112,13 +118,31 @@ def _minutes_between(start: time, end: time) -> int:
 
 
 def _validate_times(start: time, end: time) -> int:
-    """Whole minutes from start to end; ValueError (→ 422) unless end is at least a minute later."""
+    """Whole minutes from start to end; ValueError (→ 422) unless end is at least a minute later.
+    A block may run past midnight as long as it ends before the rollover hour (same logical day)."""
     if end <= start:
-        raise ValueError("end_time must be after start_time")
-    minutes = _minutes_between(start, end)
+        if end.hour < rollover_hour() <= start.hour:
+            minutes = _minutes_between(start, end) + 24 * 60
+        else:
+            raise ValueError(
+                "end_time must be after start_time (a block may cross midnight only if it ends "
+                f"before the {rollover_hour():02d}:00 rollover)"
+            )
+    else:
+        minutes = _minutes_between(start, end)
     if minutes < 1:
         raise ValueError("a block must be at least one minute long")
     return minutes
+
+
+def _logical_order_key(block: PlanBlock) -> tuple[bool, time, time, int]:
+    """Times before the rollover hour are the END of the logical day, not its start."""
+    return (
+        block.start_time.hour < rollover_hour(),
+        block.start_time,
+        block.end_time,
+        block.id or 0,
+    )
 
 
 def _block_calendar_date(day: date, start: time) -> date:
@@ -257,7 +281,42 @@ class PlannerService:
     # --- M1 ---------------------------------------------------------------------
     def get_plan(self, day_key: DayKey | None = None) -> schemas.PlanOut | None:
         plan = self._plan_for_day(self._resolve_day(day_key))
-        return None if plan is None else _plan_out(plan)
+        if plan is None:
+            return None
+        self._reconcile(plan)
+        return _plan_out(plan)
+
+    def _reconcile(self, plan: Plan) -> None:
+        """Self-heal: an `active` block whose session already finished (the SessionCompleted
+        handler failed, or the session was finished while the app was down) gets the outcome
+        applied now; an active block whose session vanished goes back to planned."""
+        changed = False
+        for block in plan.blocks:
+            if block.status != BlockStatus.ACTIVE:
+                continue
+            session_out = None
+            if block.session_id is not None:
+                try:
+                    session_out = SessionsService(self.session).get(block.session_id)
+                except SessionNotFoundError:
+                    session_out = None
+            if session_out is None:
+                block.status = BlockStatus.PLANNED
+                block.session_id = None
+                block.updated_at = now_utc()
+                changed = True
+            elif session_out.state == SessionState.FINISHED and session_out.outcome is not None:
+                completed = _apply_session_outcome(
+                    block, session_out.outcome, session_out.actual_minutes or 0, now_utc()
+                )
+                changed = True
+                if completed is not None:
+                    self.session.commit()
+                    bus.publish(completed)
+        if changed:
+            _refresh_plan_status(plan)
+            plan.updated_at = now_utc()
+            self.session.commit()
 
     def save_plan(self, data: schemas.PlanSave) -> schemas.PlanOut:
         """Upsert the day's plan. Blocks are re-ordered by start_time. Publishes PlanCreated."""
@@ -320,7 +379,7 @@ class PlannerService:
             row.review_item_ids = list(item.review_item_ids)
             row.updated_at = now
         self.session.flush()
-        _renumber(sorted(plan.blocks, key=lambda b: (b.start_time, b.end_time, b.id)))
+        _renumber(sorted(plan.blocks, key=_logical_order_key))
         _refresh_plan_status(plan)
         self.session.commit()
         if created:
@@ -339,6 +398,8 @@ class PlannerService:
         """First block with status planned, in plan order (the 'Start next block' target)."""
         day = self._resolve_day(day_key)
         plan = self._plan_for_day(day)
+        if plan is not None:
+            self._reconcile(plan)
         planned = (
             []
             if plan is None
@@ -369,6 +430,8 @@ class PlannerService:
     def skip_block(self, block_id: int, data: schemas.SkipRequest) -> schemas.BlockOut:
         """Honest skip: reason required. Publishes BlockSkipped."""
         block = self._block(block_id)
+        if block.status == BlockStatus.ACTIVE:
+            self._reconcile(block.plan)
         if block.status == BlockStatus.ACTIVE:
             raise BlockStateError(f"block {block_id} is active: finish its session first")
         if block.status != BlockStatus.PLANNED:
@@ -532,9 +595,38 @@ class PlannerService:
 # --- events -----------------------------------------------------------------------
 
 
+def _apply_session_outcome(
+    block: PlanBlock, outcome: SessionOutcome, actual_minutes: int, now: datetime
+) -> BlockCompleted | None:
+    """done → done; partial → partial (half credit, disclosed in the UI); abandoned → back to
+    planned with NO credit, so it must be redone or skipped with an honest reason."""
+    plan = block.plan
+    block.updated_at = now
+    plan.updated_at = now
+    if outcome == SessionOutcome.ABANDONED:
+        block.status = BlockStatus.PLANNED
+        block.session_id = None
+        block.actual_minutes = None
+        _refresh_plan_status(plan)
+        return None
+    partial = outcome == SessionOutcome.PARTIAL
+    block.status = BlockStatus.PARTIAL if partial else BlockStatus.DONE
+    block.actual_minutes = actual_minutes
+    _refresh_plan_status(plan)
+    return BlockCompleted(
+        block_id=block.id,
+        plan_id=plan.id,
+        track_key=block.track_key,
+        planned_minutes=block.planned_minutes,
+        actual_minutes=actual_minutes,
+        partial=partial,
+        day_key=plan.day_key,
+    )
+
+
 def on_session_completed(event: SessionCompleted) -> None:
-    """Marks the linked active block done (outcome done) or partial (anything else), records
-    actual minutes and publishes BlockCompleted. Own session; never raises."""
+    """Applies the session outcome to the linked active block (see _apply_session_outcome) and
+    publishes BlockCompleted for done/partial. Own session; never raises."""
     if event.plan_block_id is None:
         return
     try:
@@ -542,25 +634,12 @@ def on_session_completed(event: SessionCompleted) -> None:
             block = session.get(PlanBlock, event.plan_block_id)
             if block is None or block.status != BlockStatus.ACTIVE:
                 return
-            now = now_utc()
-            partial = event.outcome != SessionOutcome.DONE
-            block.status = BlockStatus.PARTIAL if partial else BlockStatus.DONE
-            block.actual_minutes = event.actual_minutes
-            block.updated_at = now
-            plan = block.plan
-            _refresh_plan_status(plan)
-            plan.updated_at = now
-            completed = BlockCompleted(
-                block_id=block.id,
-                plan_id=plan.id,
-                track_key=block.track_key,
-                planned_minutes=block.planned_minutes,
-                actual_minutes=event.actual_minutes,
-                partial=partial,
-                day_key=plan.day_key,
+            completed = _apply_session_outcome(
+                block, event.outcome, event.actual_minutes, now_utc()
             )
             session.commit()
-        bus.publish(completed)
+        if completed is not None:
+            bus.publish(completed)
     except Exception:
         logger.exception(
             "planner: SessionCompleted handler failed for block %s", event.plan_block_id

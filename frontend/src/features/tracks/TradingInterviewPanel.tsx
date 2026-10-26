@@ -112,7 +112,7 @@ export function TradingInterviewPanel({
           </span>
           <span className="text-muted">
             {' '}
-            this week
+            logged on modules this week
             {progress
               ? progress.weekly_target_minutes > 0
                 ? ` of ${formatMinutesCompact(progress.weekly_target_minutes)} (${pctOf(progress.minutes_this_week, progress.weekly_target_minutes)}%)`
