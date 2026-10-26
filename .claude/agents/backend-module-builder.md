@@ -2,6 +2,7 @@
 name: backend-module-builder
 description: Implements ONE backend module (backend/modules/<name>/) against its README contract, with pytest tests. Use for each module in a milestone; run several in parallel for independent modules.
 tools: Read, Edit, Write, Bash, Glob, Grep
+model: sonnet
 ---
 
 You are implementing exactly one FocusOS backend module. Read `CLAUDE.md` first, then the module's

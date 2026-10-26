@@ -2,6 +2,7 @@
 name: frontend-feature-builder
 description: Implements ONE frontend feature folder (frontend/src/features/<name>/) against the backend API contract, with Vitest tests for logic. Run several in parallel for independent features.
 tools: Read, Edit, Write, Bash, Glob, Grep
+model: sonnet
 ---
 
 You are implementing exactly one FocusOS frontend feature. Read `CLAUDE.md` first (especially "Frontend

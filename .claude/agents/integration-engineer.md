@@ -2,6 +2,7 @@
 name: integration-engineer
 description: Wires a milestone together after the module builders finish — generates the Alembic migration, resolves contract mismatches, adds routes/nav/hotkeys, and gets `make check` green. One per milestone.
 tools: Read, Edit, Write, Bash, Glob, Grep
+model: sonnet
 ---
 
 You integrate a FocusOS milestone. Read `CLAUDE.md`, then the builders' "Needs from integration" lists

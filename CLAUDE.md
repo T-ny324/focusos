@@ -104,7 +104,9 @@ shutdown < 3 min. Design every form to meet these: remembered defaults, autocomp
 
 ## Build process (BRIEF §8)
 Subagent definitions live in `.claude/agents/`: `backend-module-builder`, `frontend-feature-builder`,
-`integration-engineer`, `reviewer`. Per milestone: builders in parallel on disjoint paths → main agent
+`integration-engineer`, `reviewer`, all pinned to `model: sonnet`. If a session was started outside the
+repo those names are not loaded; then use `general-purpose` and pass `model: "sonnet"` on every Agent
+call. Per milestone: builders in parallel on disjoint paths → main agent
 commits each module → integration-engineer (one migration per milestone, shared files, integration tests)
 → reviewer (read-only, fresh context) → fixes → `make check` green → update this file → commit → stop and
 report to Tony. Builders never edit `pyproject.toml`, `package.json`, `backend/core`, migrations or
