@@ -15,7 +15,7 @@ from backend.modules.registry import load_modules
 
 config = context.config
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 load_modules()  # side effect: registers models
 target_metadata = Base.metadata
