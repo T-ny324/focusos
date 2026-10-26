@@ -1,1 +1,5 @@
 export { AgentsPage } from './AgentsPage'
+export { ProposalCard } from './ProposalCard'
+export { PendingProposals } from './PendingProposals'
+export { agentsKeys, useProposals, useProviderInfo } from './api'
+export type { AgentRunOut, ProposalOut, ProviderInfo } from './types'
