@@ -7,5 +7,5 @@ MODULE = ModuleSpec(
     router=router,
     milestone="M1",
     register_events=register_events,
-    implemented=False,
+    implemented=True,
 )
