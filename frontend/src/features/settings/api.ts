@@ -15,11 +15,14 @@ export function usePrefs() {
   })
 }
 
+/** One typed change: `{ key: 'wake_time', value: '07:30' }`. */
+export type PrefChange = { [K in keyof Prefs]: { key: K; value: Prefs[K] } }[keyof Prefs]
+
 export function useSetPref() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: <K extends keyof Prefs>({ key, value }: { key: K; value: Prefs[K] }) =>
-      api.put<PrefOut<Prefs[K]>>(`/prefs/${key}`, { value }),
+    mutationFn: (change: PrefChange) =>
+      api.put<PrefOut>(`/prefs/${change.key}`, { value: change.value }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: prefKeys.all })
       void qc.invalidateQueries({ queryKey: ['today'] })
