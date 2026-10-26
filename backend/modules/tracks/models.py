@@ -2,12 +2,12 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import Float, String, Text
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy import Float, ForeignKey, String, Text
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.core.clock import now_utc
 from backend.core.db import Base, UTCDateTime, str_enum
-from backend.core.types import PresetKind
+from backend.core.types import CurriculumItemKind, ItemStatus, PresetKind
 
 
 class Track(Base):
@@ -31,4 +31,50 @@ class Track(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now_utc)
 
 
-# M1 adds CurriculumItem (incl. TradingInterview modules). M2 adds Project and ProjectLogEntry.
+class CurriculumItem(Base):
+    """An ordered milestone / lesson / resource on a track. TradingInterview course modules are
+    items with `kind=module` on the `tradinginterview` track; progress is logged by hand."""
+
+    __tablename__ = "curriculum_items"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    track_key: Mapped[str] = mapped_column(ForeignKey("tracks.key", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    kind: Mapped[CurriculumItemKind] = mapped_column(
+        str_enum(CurriculumItemKind), default=CurriculumItemKind.MILESTONE
+    )
+    order: Mapped[int] = mapped_column(default=0)
+    est_minutes: Mapped[int | None] = mapped_column()
+    url: Mapped[str | None] = mapped_column(String(500))
+    notes: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[ItemStatus] = mapped_column(str_enum(ItemStatus), default=ItemStatus.TODO)
+    progress_pct: Mapped[int] = mapped_column(default=0)
+    time_spent_minutes: Mapped[int] = mapped_column(default=0)
+    completed_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now_utc)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now_utc)
+
+    progress_logs: Mapped[list[CurriculumProgressLog]] = relationship(
+        back_populates="item", cascade="all, delete-orphan", passive_deletes=True
+    )
+
+
+class CurriculumProgressLog(Base):
+    """One row per manual progress entry, so weekly minutes and history stay queryable."""
+
+    __tablename__ = "curriculum_progress_log"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    item_id: Mapped[int] = mapped_column(
+        ForeignKey("curriculum_items.id", ondelete="CASCADE"), index=True
+    )
+    day_key: Mapped[str] = mapped_column(String(10), index=True)
+    minutes_added: Mapped[int] = mapped_column(default=0)
+    pct_after: Mapped[int] = mapped_column(default=0)
+    note: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now_utc)
+
+    item: Mapped[CurriculumItem] = relationship(back_populates="progress_logs")
+
+
+# M2 adds Project and ProjectLogEntry.
