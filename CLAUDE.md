@@ -8,7 +8,7 @@ Approved plan: `~/.claude/plans/peaceful-crafting-clover.md`.
 | Milestone | State | Notes |
 |---|---|---|
 | M0 skeleton & contracts | **done** | app boots, empty Today, `make check` green, seed loader |
-| M1 daily-use MVP | **in progress** | Today, focus timer, habits, practice log, TradingInterview tracker, plan editor, rituals, Coach (Ollama) |
+| M1 daily-use MVP | **integration** | all 7 backend modules + 8 frontend features built; Today composition + review pass in progress |
 | M2 learning engine | — | SRS, curricula/projects, applications, brain gym, rule-based planner |
 | M3 self-knowledge | — | profile analytics, weekly review, export |
 | M4 agents | — | planner/review/profiler/curriculum agents, Anthropic backend |
@@ -51,19 +51,30 @@ scripts/         dev.sh · focusos.command · check_module_boundaries.py
 data/            (gitignored) focusos.db, backups/, server.log
 ```
 
-### Module map
-| module | owns | milestone | publishes | consumes |
+### Module map (✓ = implemented)
+| module | owns | status | publishes | consumes |
 |---|---|---|---|---|
-| habits | habits, checks, streaks, never-miss-twice, heatmap | M1 | HabitChecked/Unchecked | — |
-| sessions | focus timer, pause, distraction log, ratings | M1 | SessionStarted/Completed, DistractionLogged | — |
-| practice | question log, topic stats, SRS (M2) | M1/M2 | QuestionLogged, ReviewItemReviewed | — |
-| tracks | tracks (seeded), curriculum items (TradingInterview), projects (M2) | M0/M1/M2 | CurriculumItemUpdated, ProjectLogged | — |
+| habits | habits, checks, streaks, never-miss-twice, heatmap | ✓ M1 | HabitChecked/Unchecked | — |
+| sessions | focus timer, pause, distraction log, ratings, today summary, hour×dow heatmap | ✓ M1 | SessionStarted/Completed, DistractionLogged | — |
+| practice | question log, quick defaults, tag autocomplete, topic stats, trend; SRS in M2 | ✓ M1 (SRS M2) | QuestionLogged, ReviewItemReviewed (M2) | — |
+| tracks | tracks (seeded), curriculum items + progress log (TradingInterview); projects in M2 | ✓ M1 (projects M2) | CurriculumItemUpdated, ProjectLogged (M2) | — |
 | braingym | cube timer + algorithms, chess log | M2 | CubeSolveLogged, ChessEntryLogged | — |
 | applications | job pipeline | M2 | ApplicationUpdated | — |
-| planner | day plan, blocks, start/skip/smallest-action, MVD, draft generator (M2) | M1/M2 | PlanCreated, Block* | SessionCompleted |
-| review | morning plan, shutdown, weekly review (M3) | M1/M3 | MorningPlanDone, DayShutdown, WeeklyReviewCompleted | — |
-| profile | analytics, best hours, operating manual | M0 (best_hours default) / M3 | — | Session/Question/Habit/Block/DayShutdown |
-| agents | LLM providers, agents, proposals, run log | M1 (Coach, none+ollama) / M4 | ProposalDecided | BlockSkipped, DayShutdown |
+| planner | day plan, blocks, start/skip/smallest-action, MVD, stats; draft generator in M2 | ✓ M1 (generate M2) | PlanCreated, BlockStarted/Completed/Skipped | SessionCompleted |
+| review | morning plan, shutdown (+backup); weekly review in M3 | ✓ M1 (weekly M3) | MorningPlanDone, DayShutdown, WeeklyReviewCompleted (M3) | — |
+| profile | analytics, best hours, operating manual | M3 (best_hours default since M0) | — | Session/Question/Habit/Block/DayShutdown |
+| agents | providers none/ollama (anthropic M4), CoachAgent, proposals, run log, worker thread | ✓ M1 (4 agents M4) | ProposalDecided | BlockSkipped, DayShutdown |
+
+Frontend features (`src/features/`): today (composition), focus, habits, practice, tracks, planner, review,
+settings, agents — all M1. Each exports its page plus the pieces Today embeds via `index.ts`.
+
+### Keyboard map (M1)
+Global: `s` start next block · `k` skip next block · `d` log distraction · `q` quick-log question ·
+`h 1..9` toggle habit · `g t/f/h/q/k/p/r/a/b/m/g/,` navigate · `?` shortcuts · `esc` close.
+Focus page: `space` pause/resume · `f` finish (digits rate, `s/p/a` outcome) · `e` edit intention.
+Planner page: `n` add block · `mod+s` save · `←/→` day · `t` today; skip dialog `t/a/u/i/o` reasons.
+Review: digits rate · `mod+enter` submit. Practice form: `alt+s/f/h` outcome, Enter submits.
+Tracks: `o` open TradingInterview · `l` log progress · `n` add module · `j/k` select. Agents: `a/r` accept/reject.
 
 ### Module boundaries (enforced by `scripts/check_module_boundaries.py`, part of `make check`)
 - A module imports only `backend.core.*` and other modules' `service` / `schemas`. Never `models`, `router`.
@@ -135,3 +146,12 @@ another module; they list such needs under "Needs from integration".
 - 2026-10-26 **`UTCDateTime` TypeDecorator** for all timestamps (SQLite has no tz-aware column type); migrations
   render it as plain `sa.DateTime(timezone=True)` via `render_item` in `migrations/env.py`.
 - 2026-10-26 **uv installed with the standalone installer** (`~/.local/bin/uv`); Homebrew's download stalled twice.
+- 2026-10-26 **M1 shipped three migrations** (wave-1 tables, planner+agents) rather than one, so live dev servers
+  worked for the frontend builders mid-milestone. Still: migrations are generated by the integrating agent only.
+- 2026-10-26 **Agents run event-triggered jobs on a daemon worker thread** (inline in tests); `POST /api/agents/run`
+  is synchronous. `edited_payload` on decide replaces the whole payload. LLM timeout default 120 s (llama3.2 cold start ≈ 57 s).
+- 2026-10-26 **Sessions stays a leaf**: `TodaySummary` has no tier field; consumers map `by_track` → tier via tracks.
+- 2026-10-26 **Frontend feature boundary**: features import each other only via `index.ts`; shared hooks that several
+  features need (`useTracks`, `usePrefs`) were created before the parallel build so nobody waited on anyone.
+- 2026-10-26 **Commits while builders are active skip pre-commit** (`--no-verify`): the hook's stash/restore races
+  with files other agents are writing. `make check` is the gate instead.
