@@ -3,6 +3,7 @@ import { useEffect } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { api } from '@/lib/api'
 import { installGlobalHotkeys, useHotkey } from '@/lib/hotkeys'
+import { GlobalActions } from './GlobalActions'
 import { HelpOverlay } from './HelpOverlay'
 import { NAV } from './nav'
 
@@ -93,6 +94,7 @@ export function Layout() {
         </div>
       </main>
       <NavShortcuts />
+      <GlobalActions />
       <HelpOverlay />
     </div>
   )

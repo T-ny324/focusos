@@ -24,6 +24,7 @@ make backup    # data/backups/focusos-<ts>.db (keeps last 14); also runs at star
 make migrate   # alembic upgrade head (also runs automatically at app startup)
 make revision m="m1 tables"   # autogenerate a migration (integration step only)
 scripts/focusos.command       # double-click: start server if needed, open browser
+scripts/install-launchd.sh    # optional: run the server at login via launchd (after make build)
 ```
 Python 3.12 via uv (`.python-version`). Node 25. API docs at `/api/docs`. Config via `FOCUSOS_*` env or `.env`
 (see `.env.example`; `.env` is gitignored).
