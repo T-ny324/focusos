@@ -1,8 +1,18 @@
 /**
- * App-wide hotkeys and overlays that must work on every page (start next block, log distraction,
- * quick-log a question, skip block). Features export these components from their index.ts; the
- * integration step mounts them here so feature builders never touch shared files.
+ * App-wide hotkeys and overlays that must work on every page. Features export these components
+ * from their index.ts; they are mounted exactly once here so they never double-register.
+ *   d  log a distraction on the running session      (focus)
+ *   q  quick-log a practice question                  (practice)
+ *   s  start the next planned block / k skip it       (planner — added at integration)
  */
+import { DistractionHotkey } from '@/features/focus'
+import { QuickLogHotkey } from '@/features/practice'
+
 export function GlobalActions() {
-  return null
+  return (
+    <>
+      <DistractionHotkey />
+      <QuickLogHotkey />
+    </>
+  )
 }

@@ -1,6 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
 import { useEffect } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
+import { SessionBanner } from '@/features/focus'
+import { applyTheme, usePrefs } from '@/features/settings'
 import { api } from '@/lib/api'
 import { installGlobalHotkeys, useHotkey } from '@/lib/hotkeys'
 import { GlobalActions } from './GlobalActions'
@@ -34,6 +36,11 @@ function NavShortcuts() {
 
 export function Layout() {
   useEffect(() => installGlobalHotkeys(), [])
+  const prefs = usePrefs()
+  const theme = prefs.data?.theme
+  useEffect(() => {
+    if (theme) applyTheme(theme)
+  }, [theme])
   const health = useQuery({
     queryKey: ['health'],
     queryFn: () => api.get<Health>('/health'),
@@ -90,6 +97,7 @@ export function Layout() {
       </aside>
       <main className="flex-1 overflow-y-auto">
         <div className="mx-auto max-w-5xl px-6 py-6">
+          <SessionBanner />
           <Outlet />
         </div>
       </main>
