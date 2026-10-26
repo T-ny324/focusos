@@ -44,7 +44,7 @@ class Settings(BaseSettings):
     auto_seed: bool = True
 
     llm_provider: LLMProvider = "none"
-    llm_timeout_seconds: float = 60.0
+    llm_timeout_seconds: float = 120.0  # llama3.2 cold start measured at ~57 s
     ollama_base_url: str = "http://127.0.0.1:11434"
     ollama_model: str = "llama3.2"
     anthropic_api_key: str | None = Field(
