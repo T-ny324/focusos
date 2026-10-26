@@ -1,6 +1,143 @@
-import { ComingSoon } from '@/app/ComingSoon'
+import { useState } from 'react'
+import { Button, Card, Kbd } from '@/components/ui'
+import { usePrefs, useHealth } from '@/features/settings'
+import { useTracks } from '@/features/tracks'
+import { formatDayKey, todayKey } from '@/lib/time'
+import { useCompletionStats, useMvdStatus, usePlan } from './api'
+import { usePlannerHotkey } from './hotkeys'
+import { PlanEditor } from './PlanEditor'
+import { shiftDayKey } from './plan'
+import type { CompletionStats, MvdStatus } from './types'
 
-/** Placeholder — replaced by the planner feature builder in M1. */
+function fmt(n: number): string {
+  return Number.isInteger(n) ? String(n) : n.toFixed(1)
+}
+
+function MvdCard({ mvd }: { mvd: MvdStatus | undefined }) {
+  return (
+    <Card
+      title="Minimum viable day"
+      action={
+        mvd ? (
+          <span className={`text-xs ${mvd.met ? 'text-ok' : 'text-warn'}`}>
+            {mvd.met ? 'met' : 'not yet'}
+          </span>
+        ) : null
+      }
+    >
+      {!mvd ? (
+        <p className="text-sm text-muted">Loading…</p>
+      ) : mvd.requirements.length === 0 ? (
+        <p className="text-sm text-muted">No requirements configured (met by default).</p>
+      ) : (
+        <ul className="space-y-1.5">
+          {mvd.requirements.map((r) => (
+            <li key={r.label} className="flex items-center gap-2 text-sm">
+              <span className={r.met ? 'text-ok' : 'text-muted'}>{r.met ? '✓' : '○'}</span>
+              <span className="flex-1">{r.label}</span>
+              <span className="font-mono text-xs text-muted">
+                {fmt(r.actual)} / {fmt(r.target)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  )
+}
+
+function StatsCard({ stats }: { stats: CompletionStats | undefined }) {
+  return (
+    <Card title="Last 7 days">
+      {!stats ? (
+        <p className="text-sm text-muted">Loading…</p>
+      ) : stats.planned === 0 ? (
+        <p className="text-sm text-muted">No blocks planned in this period.</p>
+      ) : (
+        <div className="space-y-2 text-sm">
+          <div className="flex items-baseline gap-2">
+            <span className="font-mono text-2xl">{Math.round(stats.completion_rate * 100)}%</span>
+            <span className="text-xs text-muted">completion (partial counts half)</span>
+          </div>
+          <div className="font-mono text-xs text-muted">
+            {stats.done} done · {stats.partial} partial · {stats.skipped} skipped of {stats.planned}{' '}
+            · {stats.actual_minutes} / {stats.planned_minutes} min
+          </div>
+          {stats.top_skip_reasons.length > 0 ? (
+            <div className="text-xs text-muted">
+              Skips: {stats.top_skip_reasons.map(([reason, n]) => `${reason} ×${n}`).join(' · ')}
+            </div>
+          ) : null}
+        </div>
+      )}
+    </Card>
+  )
+}
+
 export function PlannerPage() {
-  return <ComingSoon name="Planner" milestone="M1" />
+  const health = useHealth()
+  const today = health.data?.day_key ?? todayKey()
+  const [selected, setSelected] = useState<string | null>(null)
+  const dayKey = selected ?? today
+  const shift = (days: number) => setSelected(shiftDayKey(dayKey, days))
+
+  const plan = usePlan(dayKey)
+  const tracks = useTracks()
+  const prefs = usePrefs()
+  const mvd = useMvdStatus(dayKey)
+  const stats = useCompletionStats(shiftDayKey(today, -6), today)
+
+  usePlannerHotkey('left', () => shift(-1), 'Previous day')
+  usePlannerHotkey('right', () => shift(1), 'Next day')
+  usePlannerHotkey('t', () => setSelected(null), 'Jump to today')
+
+  const ready = plan.isSuccess && tracks.isSuccess && prefs.isSuccess
+
+  return (
+    <div className="space-y-4">
+      <header className="flex items-center gap-3">
+        <h1 className="text-lg font-semibold">Planner</h1>
+        <div className="ml-4 flex items-center gap-1.5">
+          <Button className="px-2 py-0.5" aria-label="Previous day" onClick={() => shift(-1)}>
+            ◀
+          </Button>
+          <span className="w-32 text-center text-sm">
+            {formatDayKey(dayKey)}
+            {dayKey === today ? <span className="ml-1 text-xs text-muted">today</span> : null}
+          </span>
+          <Button className="px-2 py-0.5" aria-label="Next day" onClick={() => shift(1)}>
+            ▶
+          </Button>
+          {dayKey !== today ? (
+            <Button className="px-2 py-0.5 text-xs" hotkey="t" onClick={() => setSelected(null)}>
+              Today
+            </Button>
+          ) : null}
+        </div>
+        <span className="ml-auto text-xs text-muted">
+          <Kbd>left</Kbd> <Kbd>right</Kbd> change day
+        </span>
+      </header>
+
+      {plan.isError || tracks.isError || prefs.isError ? (
+        <p className="text-sm text-bad">Could not load the planner data.</p>
+      ) : !ready ? (
+        <p className="text-sm text-muted">Loading…</p>
+      ) : (
+        <PlanEditor
+          key={dayKey}
+          dayKey={dayKey}
+          plan={plan.data}
+          tracks={tracks.data}
+          windowStart={prefs.data.plan_window.start}
+          presets={prefs.data.presets}
+        />
+      )}
+
+      <div className="grid gap-4 md:grid-cols-2">
+        <MvdCard mvd={mvd.data} />
+        <StatsCard stats={stats.data} />
+      </div>
+    </div>
+  )
 }

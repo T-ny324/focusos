@@ -1,0 +1,113 @@
+/** Fetchers, query keys and hooks for /api/planner. Mutations invalidate ['planner'], ['today'] and
+ * ['focus'] (starting a block creates a session). Errors surface through the toast verbatim. */
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useToast } from '@/components/ui/useToast'
+import { api, qs } from '@/lib/api'
+import type {
+  BlockOut,
+  CompletionStats,
+  MvdStatus,
+  NextBlock,
+  PlanOut,
+  PlanSave,
+  SkipRequest,
+  SmallestNextAction,
+} from './types'
+
+export const plannerKeys = {
+  all: ['planner'] as const,
+  plan: (dayKey?: string) => ['planner', 'plan', dayKey ?? null] as const,
+  next: (dayKey?: string) => ['planner', 'next', dayKey ?? null] as const,
+  mvd: (dayKey?: string) => ['planner', 'mvd', dayKey ?? null] as const,
+  stats: (start?: string, end?: string) =>
+    ['planner', 'stats', start ?? null, end ?? null] as const,
+}
+
+export function fetchPlan(dayKey?: string): Promise<PlanOut | null> {
+  return api.get<PlanOut | null>(`/planner/plan${qs({ day_key: dayKey })}`)
+}
+
+export function fetchNextBlock(dayKey?: string): Promise<NextBlock> {
+  return api.get<NextBlock>(`/planner/next${qs({ day_key: dayKey })}`)
+}
+
+export function fetchMvd(dayKey?: string): Promise<MvdStatus> {
+  return api.get<MvdStatus>(`/planner/mvd${qs({ day_key: dayKey })}`)
+}
+
+export function fetchStats(start?: string, end?: string): Promise<CompletionStats> {
+  return api.get<CompletionStats>(`/planner/stats${qs({ start, end })}`)
+}
+
+export function usePlan(dayKey?: string) {
+  return useQuery({ queryKey: plannerKeys.plan(dayKey), queryFn: () => fetchPlan(dayKey) })
+}
+
+/** The "Start next block" target. Re-polled every minute: `starts_in_minutes` is time-relative. */
+export function useNextBlock(dayKey?: string) {
+  return useQuery({
+    queryKey: plannerKeys.next(dayKey),
+    queryFn: () => fetchNextBlock(dayKey),
+    refetchInterval: 60_000,
+    refetchOnWindowFocus: true,
+  })
+}
+
+export function useMvdStatus(dayKey?: string) {
+  return useQuery({ queryKey: plannerKeys.mvd(dayKey), queryFn: () => fetchMvd(dayKey) })
+}
+
+export function useCompletionStats(start?: string, end?: string) {
+  return useQuery({
+    queryKey: plannerKeys.stats(start, end),
+    queryFn: () => fetchStats(start, end),
+  })
+}
+
+function usePlannerMutation<TVars, TOut>(
+  mutationFn: (vars: TVars) => Promise<TOut>,
+  errorFallback: string,
+) {
+  const qc = useQueryClient()
+  const { toastError } = useToast()
+  return useMutation({
+    mutationFn,
+    onError: (err) => toastError(err, errorFallback),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: plannerKeys.all })
+      void qc.invalidateQueries({ queryKey: ['today'] })
+      void qc.invalidateQueries({ queryKey: ['focus'] })
+    },
+  })
+}
+
+export function useSavePlan() {
+  return usePlannerMutation(
+    (body: PlanSave) => api.put<PlanOut>('/planner/plan', body),
+    'Could not save the plan',
+  )
+}
+
+export function useStartBlock() {
+  return usePlannerMutation(
+    (id: number) => api.post<BlockOut>(`/planner/blocks/${id}/start`),
+    'Could not start the block',
+  )
+}
+
+export function useSkipBlock() {
+  return usePlannerMutation(
+    ({ id, body }: { id: number; body: SkipRequest }) =>
+      api.post<BlockOut>(`/planner/blocks/${id}/skip`, body),
+    'Could not skip the block',
+  )
+}
+
+/** Returns the NEW block (the stuck one is left as it was). */
+export function useSmallestAction() {
+  return usePlannerMutation(
+    ({ id, body }: { id: number; body: SmallestNextAction }) =>
+      api.post<BlockOut>(`/planner/blocks/${id}/smallest`, body),
+    'Could not add the 2-minute block',
+  )
+}
