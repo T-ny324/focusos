@@ -1,4 +1,11 @@
 /** Preferences are a key → JSON map (backend/core/prefs.py, seeded from seed/prefs.yaml). */
+export type WeekdayKey = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun'
+export type TierKey = '1' | '2' | '3'
+export type PresetKind = 'pomodoro' | 'deepwork' | 'free'
+/** Mirrors backend/core/types.py QuestionKind. */
+export type QuestionKind = 'probability' | 'brainteaser' | 'leetcode'
+export type Theme = 'dark' | 'light'
+
 export interface Presets {
   pomodoro: { work: number; break: number }
   deepwork: { work: number; break: number }
@@ -15,19 +22,35 @@ export interface Prefs {
   sleep_time: string
   plan_window: { start: string; end: string }
   shutdown_time: string
-  budget_minutes: Record<'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun', number>
+  budget_minutes: Record<WeekdayKey, number>
   presets: Presets
-  default_preset_by_tier: Record<'1' | '2' | '3', 'pomodoro' | 'deepwork' | 'free'>
-  tier_weights: Record<'1' | '2' | '3', number>
+  default_preset_by_tier: Record<TierKey, PresetKind>
+  tier_weights: Record<TierKey, number>
   tier3_protected_minutes: number
   minimum_viable_day: MinimumViableDay
   daily_focus_target_minutes: number
   week_start: string
-  theme: 'dark' | 'light'
+  theme: Theme
 }
 
 export interface PrefOut<T = unknown> {
   key: string
   value: T
   updated_at: string
+}
+
+/** GET /api/health (backend/main.py). */
+export interface Health {
+  ok: boolean
+  version: string
+  day_key: string
+  env: string
+  llm_provider: string
+}
+
+/** GET /api/modules (backend/main.py). */
+export interface ModuleInfo {
+  name: string
+  milestone: string
+  implemented: boolean
 }
