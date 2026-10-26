@@ -8,7 +8,7 @@ Approved plan: `~/.claude/plans/peaceful-crafting-clover.md`.
 | Milestone | State | Notes |
 |---|---|---|
 | M0 skeleton & contracts | **done** | app boots, empty Today, `make check` green, seed loader |
-| M1 daily-use MVP | next | Today, focus timer, habits, practice log, TradingInterview tracker, plan editor, rituals, Coach (Ollama) |
+| M1 daily-use MVP | **in progress** | Today, focus timer, habits, practice log, TradingInterview tracker, plan editor, rituals, Coach (Ollama) |
 | M2 learning engine | — | SRS, curricula/projects, applications, brain gym, rule-based planner |
 | M3 self-knowledge | — | profile analytics, weekly review, export |
 | M4 agents | — | planner/review/profiler/curriculum agents, Anthropic backend |
@@ -81,13 +81,20 @@ created with `core.clock.now_utc()`; every row that belongs to a day carries `da
 `backend/tests/test_migrations.py` fails if models and migrations diverge — regenerate with `make revision`. Pydantic v2 schemas with `from_attributes=True` for outputs.
 Services take a `Session` and return ORM rows or schemas; routers are thin. 404 → `HTTPException`,
 state conflicts → 409. mypy strict, ruff (E,F,I,UP,B,SIM,N,W,RUF,T20), line length 100.
-Tests next to the module in `tests/`; use `backend/tests/conftest.py` fixtures (`client`, `db`).
+Tests next to the module in `tests/`; the fixtures in `backend/conftest.py` (`client`, `db`, in-memory DB,
+clean event bus, test settings) apply to every test under `backend/`.
 
 **Frontend.** React 19 + TS strict + Vite + Tailwind v4 (tokens in `src/index.css`, dark default) +
 TanStack Query + React Router + Recharts. API types mirror `schemas.py` field-for-field (snake_case).
 Query keys namespaced by feature; mutations invalidate `['today']` when today's numbers change.
 Every primary action has a hotkey via `useHotkey` (shows in the `?` overlay); forms submit on Enter.
 No `any`. Prettier: no semicolons, single quotes, width 100.
+Feature layout: `features/<name>/<Name>Page.tsx` (the route component, already wired in `app/routes.tsx`),
+`types.ts` (API types), `api.ts` (fetchers + query keys), `index.ts` (the feature's public exports).
+Cross-feature imports go through `@/features/<name>` (its `index.ts`) only, mirroring the backend rule.
+Shared primitives live in `components/ui/` (Button, Card, Kbd, Input, Textarea, Select, Segmented, Dialog,
+RatingPicker, toast via `useToast`). Hotkeys that must work on every page are mounted by
+`app/GlobalActions.tsx`, which imports them from feature `index.ts` files.
 
 **Friction budgets (BRIEF §7)** — morning plan < 2 min · start a block < 5 s · log a question < 20 s ·
 shutdown < 3 min. Design every form to meet these: remembered defaults, autocomplete, digit/letter keys.
@@ -101,6 +108,13 @@ commits each module → integration-engineer (one migration per milestone, share
 → reviewer (read-only, fresh context) → fixes → `make check` green → update this file → commit → stop and
 report to Tony. Builders never edit `pyproject.toml`, `package.json`, `backend/core`, migrations or
 another module; they list such needs under "Needs from integration".
+
+### Milestone build waves (M1 pattern)
+1. Backend wave 1, in parallel: leaf modules (habits, sessions, practice, tracks, review).
+2. Backend wave 2 (planner, agents — they call wave-1 services) in parallel with frontend wave 1
+   (focus, habits, practice, tracks, review, settings).
+3. Frontend wave 2 (today, planner, agents) — they compose wave-1 features.
+4. integration-engineer → reviewer → fixes → `make check` → commit → report.
 
 ## Decisions log
 - 2026-10-26 **SQLAlchemy 2.0 + Pydantic v2, not SQLModel** — strict mypy support and no lag behind Pydantic.

@@ -83,8 +83,7 @@ class TodaySummary(BaseModel):
     day_key: DayKey
     focus_minutes: int
     sessions: int
-    tier1_minutes: int
-    by_track: list[TrackMinutes]
+    by_track: list[TrackMinutes]  # consumers map track_key -> tier via tracks.service
     distractions: int
     avg_focus_rating: float | None
     current_session_id: int | None
