@@ -122,6 +122,17 @@ class CompletionStats(BaseModel):
     top_skip_reasons: list[tuple[SkipReason, int]]
 
 
+class PlanCopyRequest(BaseModel):
+    """Copy a day's blocks (times, tracks, actions, places) into another day as new planned
+    blocks."""
+
+    from_day_key: DayKey
+    to_day_key: DayKey
+    replace: bool = Field(
+        default=False, description="Drop the target day's untouched planned blocks first"
+    )
+
+
 class GenerateRequest(BaseModel):
     day_key: DayKey | None = None
     available_minutes: int | None = None

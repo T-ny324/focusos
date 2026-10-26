@@ -58,6 +58,14 @@ def save_plan(body: schemas.PlanSave, session: SessionDep) -> schemas.PlanOut:
         return PlannerService(session).save_plan(body)
 
 
+@router.post("/plan/copy", response_model=schemas.PlanOut)
+def copy_plan(body: schemas.PlanCopyRequest, session: SessionDep) -> schemas.PlanOut:
+    """Copy one day's blocks into another day as fresh planned blocks. 404 when the source day
+    has no plan; 422 when the days are the same."""
+    with _http_errors():
+        return PlannerService(session).copy_plan(body)
+
+
 @router.get("/next", response_model=schemas.NextBlock)
 def next_block(session: SessionDep, day_key: DayKeyQuery = None) -> schemas.NextBlock:
     """The 'Start next block' target: first planned block, with minutes until it starts."""

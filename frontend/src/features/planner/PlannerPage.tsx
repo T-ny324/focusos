@@ -1,9 +1,9 @@
 import { useState } from 'react'
-import { Button, Card, Kbd } from '@/components/ui'
+import { Button, Card, Kbd, useToast } from '@/components/ui'
 import { usePrefs, useHealth } from '@/features/settings'
 import { useTracks } from '@/features/tracks'
 import { formatDayKey, todayKey } from '@/lib/time'
-import { useCompletionStats, useMvdStatus, usePlan } from './api'
+import { useCompletionStats, useCopyPlan, useMvdStatus, usePlan } from './api'
 import { usePlannerHotkey } from './hotkeys'
 import { PlanEditor } from './PlanEditor'
 import { shiftDayKey } from './plan'
@@ -90,6 +90,24 @@ export function PlannerPage() {
   usePlannerHotkey('left', () => shift(-1), 'Previous day')
   usePlannerHotkey('right', () => shift(1), 'Next day')
   usePlannerHotkey('t', () => setSelected(null), 'Jump to today')
+  const copy = useCopyPlan()
+  const { toast } = useToast()
+  const copyFromPrevious = () =>
+    copy.mutate(
+      { from_day_key: shiftDayKey(dayKey, -1), to_day_key: dayKey },
+      { onSuccess: (p) => toast(`Copied ${p.blocks.length} block(s) from the previous day`, 'ok') },
+    )
+  const copyToNext = () =>
+    copy.mutate(
+      { from_day_key: dayKey, to_day_key: shiftDayKey(dayKey, 1) },
+      {
+        onSuccess: (p) => {
+          toast(`Copied to ${formatDayKey(p.day_key)} (${p.blocks.length} blocks)`, 'ok')
+          setSelected(p.day_key)
+        },
+      },
+    )
+  usePlannerHotkey('c', copyFromPrevious, 'Copy plan from previous day')
 
   const ready = plan.isSuccess && tracks.isSuccess && prefs.isSuccess
 
@@ -114,9 +132,28 @@ export function PlannerPage() {
             </Button>
           ) : null}
         </div>
-        <span className="ml-auto text-xs text-muted">
-          <Kbd>left</Kbd> <Kbd>right</Kbd> change day
-        </span>
+        <div className="ml-auto flex items-center gap-1.5">
+          <Button
+            className="px-2 py-0.5 text-xs"
+            hotkey="c"
+            disabled={copy.isPending}
+            title="Append the previous day's blocks to this day"
+            onClick={copyFromPrevious}
+          >
+            ← Copy from previous day
+          </Button>
+          <Button
+            className="px-2 py-0.5 text-xs"
+            disabled={copy.isPending || !plan.data}
+            title="Append this day's blocks to the next day and go there"
+            onClick={copyToNext}
+          >
+            Copy to next day →
+          </Button>
+          <span className="ml-2 text-xs text-muted">
+            <Kbd>left</Kbd> <Kbd>right</Kbd> change day
+          </span>
+        </div>
       </header>
 
       {plan.isError || tracks.isError || prefs.isError ? (

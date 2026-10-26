@@ -12,6 +12,7 @@ import type {
   PlanSave,
   SkipRequest,
   SmallestNextAction,
+  PlanCopyRequest,
 } from './types'
 
 export const plannerKeys = {
@@ -85,6 +86,13 @@ export function useSavePlan() {
   return usePlannerMutation(
     (body: PlanSave) => api.put<PlanOut>('/planner/plan', body),
     'Could not save the plan',
+  )
+}
+
+export function useCopyPlan() {
+  return usePlannerMutation(
+    (body: PlanCopyRequest) => api.post<PlanOut>('/planner/plan/copy', body),
+    'Could not copy the plan',
   )
 }
 

@@ -27,6 +27,7 @@ Service methods: `get_plan`, `save_plan`, `next_block`, `start_block`, `skip_blo
 | Method | Path | Notes |
 |---|---|---|
 | GET | `/plan?day_key=` | `PlanOut` or `null`; `day_key` defaults to today |
+| POST | `/plan/copy` | M1 | `PlanCopyRequest` → copies a day's blocks into another day as new planned blocks (append; `replace` drops the target's untouched planned blocks); 404 no source plan, 422 same day |
 | PUT | `/plan` | `PlanSave` → `PlanOut` (upsert, see rules); 404 unknown track or block id; 422 bad times |
 | GET | `/next?day_key=` | `NextBlock`: first planned block, minutes until it starts, overdue flag |
 | POST | `/blocks/{id}/start` | `BlockOut`; starts a focus session; 409 if not planned or a session is open |

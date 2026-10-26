@@ -213,3 +213,47 @@ def test_sessions_by_track_and_future_habit_check(client: TestClient) -> None:
         client.post(f"/api/habits/{habit_id}/check", json={"day_key": "2099-01-01"}).status_code
         == 422
     )
+
+
+def test_copy_plan_to_next_day_keeps_structure_not_history(client: TestClient) -> None:
+    day = _day(client)
+    plan = _plan(client)
+    first = plan["blocks"][0]
+    _json(client.post(f"/api/planner/blocks/{first['id']}/skip", json={"reason": "tired"}))
+    tomorrow = _json(
+        client.post(
+            "/api/planner/plan/copy", json={"from_day_key": day, "to_day_key": "2099-01-02"}
+        )
+    )
+    assert tomorrow["day_key"] == "2099-01-02" and tomorrow["status"] == "draft"
+    assert [(b["start_time"], b["action"], b["status"]) for b in tomorrow["blocks"]] == [
+        ("09:00:00", "TradingInterview set 3 Q1-Q5", "planned"),
+        ("10:00:00", "UART receiver in Verilog", "planned"),
+    ]
+    assert all(b["skip_reason"] is None and b["session_id"] is None for b in tomorrow["blocks"])
+    # copying again appends (the target's planned blocks are kept); replace drops them first
+    again = _json(
+        client.post(
+            "/api/planner/plan/copy", json={"from_day_key": day, "to_day_key": "2099-01-02"}
+        )
+    )
+    assert len(again["blocks"]) == 4
+    replaced = _json(
+        client.post(
+            "/api/planner/plan/copy",
+            json={"from_day_key": day, "to_day_key": "2099-01-02", "replace": True},
+        )
+    )
+    assert len(replaced["blocks"]) == 2
+    assert (
+        client.post(
+            "/api/planner/plan/copy", json={"from_day_key": "2000-01-01", "to_day_key": day}
+        ).status_code
+        == 404
+    )
+    assert (
+        client.post(
+            "/api/planner/plan/copy", json={"from_day_key": day, "to_day_key": day}
+        ).status_code
+        == 422
+    )

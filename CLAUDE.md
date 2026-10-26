@@ -72,7 +72,8 @@ settings, agents — all M1. Each exports its page plus the pieces Today embeds 
 Global: `s` start next block · `k` skip next block · `d` log distraction · `q` quick-log question ·
 `h 1..9` toggle habit · `g t/f/h/q/k/p/r/a/b/m/g/,` navigate · `?` shortcuts · `esc` close.
 Focus page: `space` pause/resume · `f` finish (digits rate, `s/p/a` outcome) · `e` edit intention.
-Planner page: `n` add block · `mod+s` save · `←/→` day · `t` today; skip dialog `t/a/u/i/o` reasons.
+Planner page: `n` add block · `mod+s` save · `←/→` day · `t` today · `c` copy plan from previous day;
+skip dialog `t/a/u/i/o` reasons.
 Review: digits rate · `mod+enter` submit. Practice form: `alt+s/f/h` outcome, Enter submits.
 Tracks: `o` open TradingInterview · `l` log progress · `n` add module · `j/k` select. Agents: `a/r` accept/reject.
 

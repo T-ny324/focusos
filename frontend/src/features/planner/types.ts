@@ -102,3 +102,10 @@ export interface CompletionStats {
   actual_minutes: number
   top_skip_reasons: [SkipReason, number][]
 }
+
+/** POST /planner/plan/copy */
+export interface PlanCopyRequest {
+  from_day_key: string
+  to_day_key: string
+  replace?: boolean
+}

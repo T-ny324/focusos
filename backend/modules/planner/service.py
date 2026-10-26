@@ -52,6 +52,7 @@ from backend.core.prefs import PrefsService
 from backend.core.types import (
     BlockKind,
     BlockStatus,
+    PlanSource,
     PlanStatus,
     PresetKind,
     QuestionKind,
@@ -133,6 +134,21 @@ def _validate_times(start: time, end: time) -> int:
     if minutes < 1:
         raise ValueError("a block must be at least one minute long")
     return minutes
+
+
+def _row_to_in(row: PlanBlock, *, keep_id: bool) -> schemas.BlockIn:
+    """A block row as editor input: the shape of the block without its history."""
+    return schemas.BlockIn(
+        id=row.id if keep_id else None,
+        start_time=row.start_time,
+        end_time=row.end_time,
+        track_key=row.track_key,
+        action=row.action,
+        place=row.place,
+        kind=row.kind,
+        preset=row.preset,
+        review_item_ids=[],
+    )
 
 
 def _logical_order_key(block: PlanBlock) -> tuple[bool, time, time, int]:
@@ -393,6 +409,33 @@ class PlannerService:
                 )
             )
         return _plan_out(plan)
+
+    def copy_plan(self, data: schemas.PlanCopyRequest) -> schemas.PlanOut:
+        """Copies every block of `from_day_key` into `to_day_key` as new planned blocks (statuses,
+        sessions and skip reasons are not copied). Existing blocks on the target are kept, except
+        untouched planned ones when `replace` is set. 404 when the source day has no plan."""
+        if data.from_day_key == data.to_day_key:
+            raise ValueError("from_day_key and to_day_key must differ")
+        source = self._plan_for_day(data.from_day_key)
+        if source is None:
+            raise PlanNotFoundError(f"no plan for {data.from_day_key}")
+        target = self._plan_for_day(data.to_day_key)
+        blocks: list[schemas.BlockIn] = []
+        if target is not None and not data.replace:
+            blocks.extend(
+                _row_to_in(row, keep_id=True)
+                for row in _ordered(target.blocks)
+                if row.status == BlockStatus.PLANNED
+            )
+        blocks.extend(_row_to_in(row, keep_id=False) for row in _ordered(source.blocks))
+        return self.save_plan(
+            schemas.PlanSave(
+                day_key=data.to_day_key,
+                blocks=blocks,
+                available_minutes=source.available_minutes if target is None else None,
+                source=PlanSource.MANUAL,
+            )
+        )
 
     def next_block(self, day_key: DayKey | None = None) -> schemas.NextBlock:
         """First block with status planned, in plan order (the 'Start next block' target)."""
