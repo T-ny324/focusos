@@ -1,0 +1,91 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { HotkeyRegistry, normalizeKey, parseCombo } from './hotkeys'
+
+function key(
+  k: string,
+  extra: Partial<KeyboardEvent> = {},
+  target: EventTarget | null = null,
+): KeyboardEvent {
+  return {
+    key: k,
+    metaKey: false,
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+    repeat: false,
+    target,
+    preventDefault: () => undefined,
+    ...extra,
+  } as unknown as KeyboardEvent
+}
+
+describe('parseCombo / normalizeKey', () => {
+  it('splits sequences and lower-cases', () => {
+    expect(parseCombo('G T')).toEqual(['g', 't'])
+    expect(parseCombo('mod+k')).toEqual(['mod+k'])
+  })
+  it('normalises printable keys and modifiers', () => {
+    expect(normalizeKey(key('S'))).toBe('s')
+    expect(normalizeKey(key('?', { shiftKey: true }))).toBe('?')
+    expect(normalizeKey(key(' '))).toBe('space')
+    expect(normalizeKey(key('Escape'))).toBe('esc')
+    expect(normalizeKey(key('Enter', { shiftKey: true }))).toBe('shift+enter')
+  })
+})
+
+describe('HotkeyRegistry', () => {
+  let reg: HotkeyRegistry
+  beforeEach(() => {
+    reg = new HotkeyRegistry()
+    vi.useFakeTimers()
+  })
+
+  it('fires single-key bindings', () => {
+    const fn = vi.fn()
+    reg.register({ combo: 's', description: 'start', handler: fn })
+    expect(reg.handle(key('s'))).toBe(true)
+    expect(fn).toHaveBeenCalledTimes(1)
+    expect(reg.handle(key('x'))).toBe(false)
+  })
+
+  it('supports two-key sequences with a timeout', () => {
+    const fn = vi.fn()
+    reg.register({ combo: 'g t', description: 'go today', handler: fn })
+    expect(reg.handle(key('g'))).toBe(true) // buffered prefix
+    expect(reg.handle(key('t'))).toBe(true)
+    expect(fn).toHaveBeenCalledTimes(1)
+    reg.handle(key('g'))
+    vi.advanceTimersByTime(1000)
+    expect(reg.handle(key('t'))).toBe(false)
+    expect(fn).toHaveBeenCalledTimes(1)
+  })
+
+  it('latest registration wins (page overrides shell)', () => {
+    const shell = vi.fn()
+    const page = vi.fn()
+    reg.register({ combo: 's', description: 'shell', handler: shell })
+    const off = reg.register({ combo: 's', description: 'page', handler: page })
+    reg.handle(key('s'))
+    expect(page).toHaveBeenCalledTimes(1)
+    expect(shell).not.toHaveBeenCalled()
+    off()
+    reg.handle(key('s'))
+    expect(shell).toHaveBeenCalledTimes(1)
+  })
+
+  it('ignores single keys while typing unless whileTyping, but allows modifier combos', () => {
+    const plain = vi.fn()
+    const esc = vi.fn()
+    const combo = vi.fn()
+    reg.register({ combo: 'd', description: 'distraction', handler: plain })
+    reg.register({ combo: 'esc', description: 'close', handler: esc, whileTyping: true })
+    reg.register({ combo: 'mod+enter', description: 'submit', handler: combo })
+    const input = { tagName: 'INPUT' } as unknown as EventTarget
+    expect(reg.handle(key('d', {}, input))).toBe(false)
+    expect(plain).not.toHaveBeenCalled()
+    expect(reg.handle(key('Escape', {}, input))).toBe(true)
+    expect(esc).toHaveBeenCalledTimes(1)
+    expect(reg.handle(key('Enter', { ctrlKey: true, metaKey: true }, input))).toBe(true)
+    expect(combo).toHaveBeenCalledTimes(1)
+  })
+})

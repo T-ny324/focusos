@@ -1,0 +1,74 @@
+@import 'tailwindcss';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Design tokens. Dark is the default; `.light` on <html> flips them. */
+:root {
+  --color-bg: #0b0d10;
+  --color-panel: #13161b;
+  --color-panel-2: #1a1e25;
+  --color-border: #262b33;
+  --color-fg: #e6e8eb;
+  --color-muted: #8b93a1;
+  --color-accent: #7aa2f7;
+  --color-ok: #4ade80;
+  --color-warn: #fbbf24;
+  --color-bad: #f87171;
+  --color-tier1: #f97316;
+  --color-tier2: #3b82f6;
+  --color-tier3: #22c55e;
+}
+
+:root.light {
+  --color-bg: #f7f7f8;
+  --color-panel: #ffffff;
+  --color-panel-2: #f1f2f4;
+  --color-border: #dcdfe4;
+  --color-fg: #15171a;
+  --color-muted: #5f6673;
+  --color-accent: #2f5fd0;
+}
+
+@theme inline {
+  --color-bg: var(--color-bg);
+  --color-panel: var(--color-panel);
+  --color-panel-2: var(--color-panel-2);
+  --color-border: var(--color-border);
+  --color-fg: var(--color-fg);
+  --color-muted: var(--color-muted);
+  --color-accent: var(--color-accent);
+  --color-ok: var(--color-ok);
+  --color-warn: var(--color-warn);
+  --color-bad: var(--color-bad);
+  --color-tier1: var(--color-tier1);
+  --color-tier2: var(--color-tier2);
+  --color-tier3: var(--color-tier3);
+  --font-sans:
+    ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  background: var(--color-bg);
+  color: var(--color-fg);
+  font-family: var(--font-sans);
+  font-feature-settings: 'tnum' 1;
+  -webkit-font-smoothing: antialiased;
+}
+
+kbd {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  padding: 0.05rem 0.35rem;
+  border: 1px solid var(--color-border);
+  border-bottom-width: 2px;
+  border-radius: 0.25rem;
+  background: var(--color-panel-2);
+  color: var(--color-muted);
+}
