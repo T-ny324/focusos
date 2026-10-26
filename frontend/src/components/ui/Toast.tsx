@@ -1,18 +1,13 @@
-import { createContext, useCallback, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useMemo, useState, type ReactNode } from 'react'
 import { ApiError } from '@/lib/api'
+import { ToastContext, type ToastKind } from './toastContext'
 
-type Kind = 'info' | 'ok' | 'error'
+type Kind = ToastKind
 interface Toast {
   id: number
   kind: Kind
   message: string
 }
-export interface ToastApi {
-  toast: (message: string, kind?: Kind) => void
-  toastError: (err: unknown, fallback?: string) => void
-}
-
-export const ToastContext = createContext<ToastApi | null>(null)
 let nextId = 1
 
 export function ToastProvider({ children }: { children: ReactNode }) {
