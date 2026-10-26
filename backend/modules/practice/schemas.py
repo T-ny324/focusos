@@ -11,6 +11,11 @@ from backend.core.types import QuestionKind, QuestionOutcome, ReviewResult
 
 
 class QuestionCreate(BaseModel):
+    """Create body, also the PUT body (full replacement). Whitespace is stripped so `source`
+    "LeetCode " and "LeetCode" are the same source in quick-defaults."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     kind: QuestionKind
     source: str = Field(
         min_length=1, max_length=120, description="e.g. TradingInterview, Green book, LeetCode"
