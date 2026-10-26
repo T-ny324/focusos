@@ -22,8 +22,8 @@ the milestone scope.
   Routers are thin: validation + service call + HTTP errors.
 - Do not run `alembic revision`. The integration engineer generates one migration per milestone.
 - Tests: `backend/modules/<name>/tests/`, run with `uv run pytest backend/modules/<name> -q`.
-  Use the shared fixtures from `backend/tests/conftest.py` (copy a `conftest.py` into your tests dir that
-  imports them: `from backend.tests.conftest import *  # noqa`). Cover every service method and every
+  The shared fixtures in `backend/conftest.py` (`client`, `db`, in-memory DB, clean bus) apply to every
+  test under `backend/` automatically. Cover every service method and every
   endpoint, including the friction-budget paths (defaults, autocomplete) and the rules in the README.
 - Also run `uv run ruff check backend/modules/<name> && uv run ruff format backend/modules/<name> &&
   uv run mypy backend/modules/<name>` and fix what they report.
