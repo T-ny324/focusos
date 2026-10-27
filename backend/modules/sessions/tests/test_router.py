@@ -4,7 +4,12 @@ from __future__ import annotations
 
 from fastapi.testclient import TestClient
 
-from backend.modules.sessions.tests.conftest import FakeClock, finish_payload, start_payload
+from backend.modules.sessions.tests.conftest import (
+    MONDAY_10,
+    FakeClock,
+    finish_payload,
+    start_payload,
+)
 
 BASE = "/api/sessions"
 
@@ -176,7 +181,8 @@ def test_heatmap_endpoint(client: TestClient, clock: FakeClock) -> None:
     _finish_one(client, clock, "probability", 50, 4)  # Mon 10:00
     clock.set(clock.now.replace(day=27, hour=15, minute=0))
     _finish_one(client, clock, "leetcode", 20, 2)  # Tue 15:00
-    r = client.get(f"{BASE}/heatmap")  # default: last 28 days ending today (27th not included)
+    clock.set(MONDAY_10)  # back to Monday: the default window is 28 days ending today
+    r = client.get(f"{BASE}/heatmap")  # so Tuesday's session is in the future and excluded
     assert r.status_code == 200
     assert r.json() == [{"dow": 0, "hour": 10, "minutes": 50, "sessions": 1, "avg_rating": 4.0}]
     r = client.get(f"{BASE}/heatmap", params={"start": "2026-10-26", "end": "2026-10-27"})

@@ -165,3 +165,8 @@ another module; they list such needs under "Needs from integration".
   `GET /api/sessions/by-track`, module-log minutes stay on the TradingInterview panel.
 - 2026-10-26 **Commits while builders are active skip pre-commit** (`--no-verify`): the hook's stash/restore races
   with files other agents are writing. `make check` is the gate instead.
+- 2026-10-27 **KaTeX for maths in free text** (`$x$`, `$$…$$`, `` `code` ``): bundled from npm, never a CDN, so the
+  app stays offline. Parsing is pure (`frontend/src/lib/richtext.ts`, Pandoc-style rules so "$5 and $10" is not
+  maths); `MathText` is the only renderer. Used for practice insights first; reuse it for lessons/notes.
+- 2026-10-27 **Test fixtures that fake time must also patch the router's `today_key`**: the sessions tests broke the
+  day after they were written because only the service clock was faked (planner already did both).

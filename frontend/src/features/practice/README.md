@@ -10,5 +10,9 @@ Hotkeys (group "Practice"): `q` opens the quick-log dialog; `alt+s` / `alt+f` / 
 outcome while in the form (matched by key code too, so they work on a Mac). Enter in any
 single-line field logs; `mod+enter` logs from the insight textarea.
 
+The insight field renders `$x$` / `$$…$$` as maths (KaTeX, bundled locally) and `` `code` `` in
+monospace, both in the day's table and as a live preview under the textarea. Syntax rules live in
+`lib/richtext.ts` (tested); rendering in `components/ui/MathText.tsx`.
+
 Pure logic with tests: `topics.ts` (tag normalisation, mirrors `topics.py`), `stats.ts`
 (ISO weeks, trend pivot, minutes parsing, formatting).

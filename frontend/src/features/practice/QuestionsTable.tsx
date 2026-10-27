@@ -1,4 +1,4 @@
-import { useToast } from '@/components/ui'
+import { MathText, useToast } from '@/components/ui'
 import { useDeleteQuestion } from './api'
 import { KIND_SHORT, OUTCOME_CLASS, OUTCOME_LABELS } from './labels'
 import { formatMins, formatTimeOfDay } from './stats'
@@ -68,10 +68,10 @@ export function QuestionsTable({
             </td>
             <td className="py-1.5 pr-2 text-right font-mono">{formatMins(q.time_minutes)}</td>
             <td
-              className="max-w-[14rem] truncate py-1.5 pr-2 text-xs text-muted"
+              className="max-w-[14rem] py-1.5 pr-2 text-xs text-muted"
               title={q.insight ?? undefined}
             >
-              {q.insight}
+              {q.insight ? <MathText text={q.insight} compact className="line-clamp-2" /> : null}
             </td>
             <td className="py-1.5 text-right">
               <button

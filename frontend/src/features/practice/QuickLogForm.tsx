@@ -9,8 +9,18 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react'
-import { Button, Field, inputClass, Kbd, Select, Textarea, useToast } from '@/components/ui'
+import {
+  Button,
+  Field,
+  inputClass,
+  Kbd,
+  MathText,
+  Select,
+  Textarea,
+  useToast,
+} from '@/components/ui'
 import { isMac, useHotkey } from '@/lib/hotkeys'
+import { hasRichMarkup } from '@/lib/richtext'
 import { formatClock } from '@/lib/time'
 import {
   fetchQuickDefaults,
@@ -400,7 +410,8 @@ export function QuickLogForm({ onLogged, autoFocus = true, editing }: QuickLogFo
         label="Insight"
         hint={
           <>
-            Key insight / what I missed · <Kbd>mod enter</Kbd> logs from here
+            Key insight / what I missed · {'$x$'} or {'$$…$$'} renders as maths, {'`code`'} as code
+            · <Kbd>mod enter</Kbd> logs from here
           </>
         }
       >
@@ -411,6 +422,12 @@ export function QuickLogForm({ onLogged, autoFocus = true, editing }: QuickLogFo
           onKeyDown={onInsightKeyDown}
           placeholder="Optional"
         />
+        {hasRichMarkup(form.insight) ? (
+          <MathText
+            text={form.insight}
+            className="mt-1 rounded-md border border-border bg-panel px-2.5 py-1.5 text-sm text-fg"
+          />
+        ) : null}
       </Field>
 
       <div className="flex items-center gap-3">
