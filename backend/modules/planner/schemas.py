@@ -140,3 +140,12 @@ class GenerateRequest(BaseModel):
     window_end: time | None = None
     top3: list[str] = Field(default_factory=list)
     replace: bool = False
+
+
+class GenerateResult(BaseModel):
+    plan: PlanOut
+    # top3 entries that matched no track (or got no block), verbatim and in input order.
+    unplaced_top3: list[str] = Field(default_factory=list)
+    # Planned minutes of fixed blocks (review/MVD/applications/Tier 3) that did not fit the budget
+    # or the planning window.
+    dropped_minutes: int = 0

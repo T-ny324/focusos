@@ -62,6 +62,7 @@ from backend.core.types import (
     SessionState,
 )
 from backend.modules.applications.service import ApplicationsService
+from backend.modules.braingym.service import BraingymService
 from backend.modules.habits.service import HabitsService
 from backend.modules.planner import schemas
 from backend.modules.planner.draft import (
@@ -86,6 +87,7 @@ from backend.modules.tracks.service import TrackNotFoundError, TracksService
 
 logger = logging.getLogger(__name__)
 
+MIN_WINDOW_MINUTES = 15
 MVD_PREF = "minimum_viable_day"
 DEFAULT_MVD: dict[str, Any] = {
     "questions": {"probability": 3, "leetcode": 1},
@@ -663,7 +665,7 @@ class PlannerService:
         )
 
     # --- M2 ---------------------------------------------------------------------
-    def generate_draft(self, data: schemas.GenerateRequest) -> schemas.PlanOut:
+    def generate_draft(self, data: schemas.GenerateRequest) -> schemas.GenerateResult:
         """Rule-based draft: tier weights × weekly-target deficit, due reviews, deadlines, budget,
         best focus hours for Tier 1, protected Tier 3 minutes. Source = RULE, status = DRAFT."""
         day = self._resolve_day(data.day_key)
@@ -681,6 +683,24 @@ class PlannerService:
         window_end = data.window_end or time.fromisoformat(str(window.get("end", "23:00")))
         if window_end <= window_start:
             raise ValueError("window_end must be after window_start")
+        if day == today_key():
+            # Today's draft starts from now (rounded up to 5 minutes), not the window start.
+            local = now_local()
+            now_min = (
+                local.hour * 60 + local.minute + (1 if local.second or local.microsecond else 0)
+            )
+            start_min = -(-now_min // 5) * 5
+            if start_min > window_start.hour * 60 + window_start.minute:
+                if start_min >= 24 * 60:
+                    raise ValueError("the planning window for today has already closed")
+                window_start = time(start_min // 60, start_min % 60)
+            if (
+                window_end.hour * 60
+                + window_end.minute
+                - (window_start.hour * 60 + window_start.minute)
+                < MIN_WINDOW_MINUTES
+            ):
+                raise ValueError("the planning window for today has already closed")
 
         plan = self._plan_for_day(day)
         if plan is not None:
@@ -688,18 +708,26 @@ class PlannerService:
             if any(b.status != BlockStatus.PLANNED for b in plan.blocks):
                 raise BlockStateError(f"the plan for {day} is in progress; edit it instead")
             if not data.replace:
+                what = (
+                    "a manual plan"
+                    if plan.source == PlanSource.MANUAL
+                    else "a rule-generated draft"
+                )
                 raise BlockStateError(
-                    f"a plan for {day} already exists; pass replace=true to regenerate it"
+                    f"{what} for {day} already exists; pass replace=true to regenerate it"
                 )
 
-        blocks = build_draft(self._draft_input(day, budget, window_start, window_end, data.top3))
-        return self.save_plan(
+        draft = build_draft(self._draft_input(day, budget, window_start, window_end, data.top3))
+        saved = self.save_plan(
             schemas.PlanSave(
                 day_key=day,
-                blocks=blocks,
+                blocks=draft.blocks,
                 available_minutes=budget,
                 source=PlanSource.RULE,
             )
+        )
+        return schemas.GenerateResult(
+            plan=saved, unplaced_top3=draft.unplaced_top3, dropped_minutes=draft.dropped_minutes
         )
 
     def _draft_input(
@@ -707,9 +735,17 @@ class PlannerService:
     ) -> DraftInput:
         prefs = PrefsService(self.session)
         week_start, _ = week_bounds(week_key_for(day))
-        done = {
+        # One definition of "done this week": focus sessions + curriculum/project logs + brain-gym
+        # logs, ISO week up to and including the plan day.
+        done: dict[str, int] = {
             m.track_key: m.minutes for m in SessionsService(self.session).by_track(week_start, day)
         }
+        for source in (
+            TracksService(self.session).log_minutes_by_track(week_start, day),
+            BraingymService(self.session).minutes_by_track(week_start, day),
+        ):
+            for key, minutes in source.items():
+                done[key] = done.get(key, 0) + minutes
         presets = dict(DEFAULT_PRESETS)
         raw_presets = prefs.get("presets", {})
         if isinstance(raw_presets, dict):
@@ -759,7 +795,7 @@ class PlannerService:
             applications_per_day=_as_int(prefs.get("applications_per_day", 1), 1),
             deadlines=[
                 Deadline(a.company, a.role, a.deadline)
-                for a in applications.deadlines(DEADLINE_HORIZON_DAYS)
+                for a in applications.unsent_deadlines(day, DEADLINE_HORIZON_DAYS)
                 if a.deadline is not None
             ],
             tier_weights=weights,

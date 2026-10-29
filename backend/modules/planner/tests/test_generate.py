@@ -11,8 +11,10 @@ from sqlalchemy.orm import Session
 
 from backend.core.clock import day_key_for
 from backend.core.types import (
+    ApplicationStage,
     BlockKind,
     BlockStatus,
+    ChessEntryKind,
     PlanSource,
     PlanStatus,
     PresetKind,
@@ -22,6 +24,8 @@ from backend.core.types import (
 )
 from backend.modules.applications.schemas import ApplicationCreate
 from backend.modules.applications.service import ApplicationsService
+from backend.modules.braingym.schemas import ChessEntryCreate
+from backend.modules.braingym.service import BraingymService
 from backend.modules.planner import schemas
 from backend.modules.planner.service import BlockStateError, PlannerService
 from backend.modules.planner.tests.conftest import DAY, FakeClock
@@ -31,6 +35,12 @@ from backend.modules.tracks.schemas import TrackCreate, TrackUpdate
 from backend.modules.tracks.service import TracksService
 
 GEN = "/api/planner/generate"
+
+
+@pytest.fixture(autouse=True)
+def at_nine(clock: FakeClock) -> None:
+    """Today's draft starts from now; pin the clock to the window start (London == UTC today)."""
+    clock.set(datetime(2026, 10, 26, 9, 0, tzinfo=UTC))
 
 
 @pytest.fixture
@@ -83,7 +93,9 @@ def world(seeded: Session, clock: FakeClock, monkeypatch: pytest.MonkeyPatch) ->
 
 def test_generate_draft_builds_the_day(world: Session, clock: FakeClock) -> None:
     svc = PlannerService(world)
-    plan = svc.generate_draft(schemas.GenerateRequest(top3=["finish fpga UART"]))
+    result = svc.generate_draft(schemas.GenerateRequest(top3=["finish fpga UART"]))
+    plan = result.plan
+    assert result.unplaced_top3 == [] and result.dropped_minutes == 0
     assert plan.day_key == DAY
     assert plan.source == PlanSource.RULE and plan.status == PlanStatus.DRAFT
     assert plan.available_minutes == 480
@@ -91,21 +103,21 @@ def test_generate_draft_builds_the_day(world: Session, clock: FakeClock) -> None
 
     first = plan.blocks[0]
     assert first.kind == BlockKind.REVIEW and first.track_key == "probability"
-    assert first.action == "Review 1 due probability questions"
+    assert first.action == "Review 1 due probability question"
     assert first.planned_minutes == 10 and len(first.review_item_ids) == 1
     assert first.preset == PresetKind.POMODORO
 
     by_action = {b.action: b for b in plan.blocks}
-    leetcode = by_action["1 leetcode questions"]
+    leetcode = by_action["1 leetcode question"]
     assert leetcode.planned_minutes == 25 and leetcode.kind == BlockKind.FOCUS
     assert "3 probability questions" not in by_action  # the review covers probability
     admin = next(b for b in plan.blocks if b.kind == BlockKind.ADMIN)
     assert admin.track_key == "applications" and admin.planned_minutes == 45
-    assert admin.action == "Send 1 applications · due: Acme (2026-10-29)"
+    assert admin.action == "Send 1 application · due: Acme (2026-10-29)"
     protected = next(b for b in plan.blocks if b.action == "Cube — protected brain-gym time")
     assert protected.preset == PresetKind.FREE and protected.planned_minutes == 20
     assert plan.blocks[-1].track_key == "cube"  # Tier 3 last
-    assert any(b.action == "FPGA: finish fpga UART" for b in plan.blocks)
+    assert any(b.action == "finish fpga UART" for b in plan.blocks)
 
     focus_minutes = sum(b.planned_minutes for b in plan.blocks)
     assert focus_minutes <= 480
@@ -124,7 +136,7 @@ def test_generate_respects_budget_and_window(world: Session) -> None:
             window_start=datetime(2026, 1, 1, 9).time(),
             window_end=datetime(2026, 1, 1, 12).time(),
         )
-    )
+    ).plan
     assert plan.available_minutes == 600
     assert plan.blocks[-1].end_time <= datetime(2026, 1, 1, 12).time()
     assert sum(b.planned_minutes for b in plan.blocks) <= 180
@@ -132,10 +144,10 @@ def test_generate_respects_budget_and_window(world: Session) -> None:
 
 def test_generate_refuses_existing_plan_unless_replace(world: Session) -> None:
     svc = PlannerService(world)
-    first = svc.generate_draft(schemas.GenerateRequest())
-    with pytest.raises(BlockStateError):
+    first = svc.generate_draft(schemas.GenerateRequest()).plan
+    with pytest.raises(BlockStateError, match="rule-generated draft for 2026-10-26 already exists"):
         svc.generate_draft(schemas.GenerateRequest())
-    again = svc.generate_draft(schemas.GenerateRequest(replace=True, available_minutes=120))
+    again = svc.generate_draft(schemas.GenerateRequest(replace=True, available_minutes=120)).plan
     assert again.id == first.id and again.available_minutes == 120
     assert sum(b.planned_minutes for b in again.blocks) < sum(
         b.planned_minutes for b in first.blocks
@@ -145,7 +157,7 @@ def test_generate_refuses_existing_plan_unless_replace(world: Session) -> None:
 
 def test_generate_never_touches_a_day_in_progress(world: Session) -> None:
     svc = PlannerService(world)
-    plan = svc.generate_draft(schemas.GenerateRequest())
+    plan = svc.generate_draft(schemas.GenerateRequest()).plan
     svc.skip_block(plan.blocks[0].id, schemas.SkipRequest(reason=SkipReason.TIRED))
     with pytest.raises(BlockStateError, match="in progress"):
         svc.generate_draft(schemas.GenerateRequest(replace=True))
@@ -163,15 +175,115 @@ def test_generate_rejects_a_bad_window(world: Session) -> None:
     assert svc.get_plan(DAY) is None
 
 
-def test_generate_with_zero_budget_keeps_only_the_fixed_blocks(
-    seeded: Session, clock: FakeClock
+def test_generate_with_zero_budget_gives_an_empty_plan(seeded: Session, clock: FakeClock) -> None:
+    result = PlannerService(seeded).generate_draft(schemas.GenerateRequest(available_minutes=0))
+    assert result.plan.source == PlanSource.RULE
+    assert result.plan.blocks == []
+    assert result.dropped_minutes > 0
+
+
+def test_generate_refuses_a_manual_plan_with_its_own_message(world: Session) -> None:
+    svc = PlannerService(world)
+    svc.save_plan(
+        schemas.PlanSave(
+            day_key=DAY,
+            blocks=[
+                schemas.BlockIn(
+                    start_time=datetime(2026, 1, 1, 9).time(),
+                    end_time=datetime(2026, 1, 1, 10).time(),
+                    track_key="probability",
+                    action="my own plan",
+                )
+            ],
+            source=PlanSource.MANUAL,
+        )
+    )
+    with pytest.raises(BlockStateError, match="a manual plan for 2026-10-26 already exists"):
+        svc.generate_draft(schemas.GenerateRequest())
+
+
+def test_sent_application_with_a_past_deadline_forces_no_admin_block(
+    world: Session, clock: FakeClock
 ) -> None:
-    plan = PlannerService(seeded).generate_draft(schemas.GenerateRequest(available_minutes=0))
-    assert plan.source == PlanSource.RULE
-    assert [b.action for b in plan.blocks] == [
-        "3 probability questions",
-        "1 leetcode questions",
-    ]
+    apps = ApplicationsService(world)
+    for row in apps.list_applications():
+        apps.delete(row.id)
+    apps.create(
+        ApplicationCreate(
+            company="Done",
+            role="Quant",
+            deadline=date(2026, 10, 1),
+            stage=ApplicationStage.APPLIED,
+        )
+    )  # applied today -> quota (1) met
+    plan = PlannerService(world).generate_draft(schemas.GenerateRequest()).plan
+    assert all(b.kind != BlockKind.ADMIN for b in plan.blocks)
+
+
+def test_unsent_overdue_application_still_gets_an_admin_block(
+    world: Session, clock: FakeClock
+) -> None:
+    ApplicationsService(world).create(
+        ApplicationCreate(company="Late", role="Quant", deadline=date(2026, 10, 1))
+    )
+    plan = PlannerService(world).generate_draft(schemas.GenerateRequest()).plan
+    admin = next(b for b in plan.blocks if b.kind == BlockKind.ADMIN)
+    assert "Late (2026-10-01)" in admin.action
+
+
+def test_unmatched_top3_is_returned_not_pinned(world: Session) -> None:
+    result = PlannerService(world).generate_draft(
+        schemas.GenerateRequest(top3=["fix my website", "finish fpga UART"])
+    )
+    assert result.unplaced_top3 == ["fix my website"]
+    assert not any("website" in b.action for b in result.plan.blocks)
+
+
+def test_deficit_done_counts_sessions_logs_and_braingym(
+    world: Session, clock: FakeClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("backend.modules.braingym.service.now_utc", clock)
+    TracksService(world).create_track(
+        TrackCreate(key="chess", name="Chess", tier=2, weekly_target_minutes=700)
+    )
+    svc = PlannerService(world)
+
+    def chess_actions() -> list[str]:
+        plan = svc.generate_draft(schemas.GenerateRequest(replace=True)).plan
+        return [b.action for b in plan.blocks if b.track_key == "chess"]
+
+    assert all("(0/700 min done)" in a for a in chess_actions())
+    BraingymService(world).log_chess(ChessEntryCreate(kind=ChessEntryKind.STUDY, minutes=40))
+    actions = chess_actions()
+    assert actions and all("(40/700 min done)" in a for a in actions)
+
+
+def test_todays_draft_starts_from_now_rounded_up(world: Session, clock: FakeClock) -> None:
+    clock.set(datetime(2026, 10, 26, 15, 3, tzinfo=UTC))
+    plan = PlannerService(world).generate_draft(schemas.GenerateRequest()).plan
+    assert plan.blocks[0].start_time == datetime(2026, 1, 1, 15, 5).time()
+
+
+def test_todays_draft_before_the_window_keeps_the_window_start(
+    world: Session, clock: FakeClock
+) -> None:
+    clock.set(datetime(2026, 10, 26, 7, 30, tzinfo=UTC))
+    plan = PlannerService(world).generate_draft(schemas.GenerateRequest()).plan
+    assert plan.blocks[0].start_time == datetime(2026, 1, 1, 9, 0).time()
+
+
+def test_todays_draft_after_the_window_closed_is_a_value_error(
+    world: Session, clock: FakeClock
+) -> None:
+    clock.set(datetime(2026, 10, 26, 22, 50, tzinfo=UTC))  # 22:50 -> 22:50, only 10 min left
+    with pytest.raises(ValueError, match="already closed"):
+        PlannerService(world).generate_draft(schemas.GenerateRequest())
+
+
+def test_other_days_ignore_the_clock(world: Session, clock: FakeClock) -> None:
+    clock.set(datetime(2026, 10, 26, 15, 3, tzinfo=UTC))
+    plan = PlannerService(world).generate_draft(schemas.GenerateRequest(day_key="2026-10-27")).plan
+    assert plan.blocks[0].start_time == datetime(2026, 1, 1, 9, 0).time()
 
 
 # --- HTTP ---------------------------------------------------------------------------
@@ -180,17 +292,20 @@ def test_generate_with_zero_budget_keeps_only_the_fixed_blocks(
 def test_generate_endpoint_status_codes(client: TestClient, clock: FakeClock) -> None:
     created = client.post(GEN, json={"top3": ["leetcode: two sum variants"]})
     assert created.status_code == 201, created.text
-    body = created.json()
+    result = created.json()
+    body = result["plan"]
     assert body["source"] == "rule" and body["status"] == "draft" and body["blocks"]
-    assert any(
-        b["action"].startswith("LeetCode / DSA (C++): leetcode: two") for b in body["blocks"]
-    )
+    assert result["unplaced_top3"] == [] and result["dropped_minutes"] == 0
+    assert any(b["action"] == "leetcode: two sum variants" for b in body["blocks"])
+    assert client.post(GEN, json={"day_key": "2026-10-27", "top3": ["fix my website"]}).json()[
+        "unplaced_top3"
+    ] == ["fix my website"]
 
     assert client.post(GEN, json={}).status_code == 409
     replaced = client.post(GEN, json={"replace": True})
-    assert replaced.status_code == 200 and replaced.json()["id"] == body["id"]
+    assert replaced.status_code == 200 and replaced.json()["plan"]["id"] == body["id"]
 
-    block_id = replaced.json()["blocks"][0]["id"]
+    block_id = replaced.json()["plan"]["blocks"][0]["id"]
     assert client.post(f"/api/planner/blocks/{block_id}/start").status_code == 200
     started = client.post(GEN, json={"replace": True})
     assert started.status_code == 409 and "in progress" in started.json()["detail"]

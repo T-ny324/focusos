@@ -124,16 +124,16 @@ def completion_stats(
         return PlannerService(session).completion_stats(start_key, end_key)
 
 
-@router.post("/generate", response_model=schemas.PlanOut, status_code=201)
+@router.post("/generate", response_model=schemas.GenerateResult, status_code=201)
 def generate_draft(
     body: schemas.GenerateRequest, response: Response, session: SessionDep
-) -> schemas.PlanOut:
+) -> schemas.GenerateResult:
     """Rule-based draft for the day. 201 for a new plan, 200 when `replace` regenerated one;
     409 when a plan exists (without `replace`) or the day is in progress; 422 bad window."""
     with _http_errors():
         service = PlannerService(session)
         existed = service.get_plan(body.day_key) is not None
-        plan = service.generate_draft(body)
+        result = service.generate_draft(body)
         if existed:
             response.status_code = 200
-        return plan
+        return result

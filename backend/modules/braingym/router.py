@@ -53,6 +53,14 @@ def solve_stats(session: SessionDep, event: str = "333") -> schemas.SolveStats:
     return BraingymService(session).solve_stats(event)
 
 
+@router.patch("/solves/{solve_id}", response_model=schemas.SolveOut)
+def set_penalty(
+    solve_id: int, body: schemas.SolvePenaltyUpdate, session: SessionDep
+) -> schemas.SolveOut:
+    with _http_errors("solve", solve_id):
+        return BraingymService(session).set_penalty(solve_id, body.penalty)
+
+
 @router.delete("/solves/{solve_id}", status_code=204)
 def delete_solve(solve_id: int, session: SessionDep) -> None:
     with _http_errors("solve", solve_id):

@@ -125,7 +125,9 @@ def test_generate_draft_includes_review_and_application_blocks(client: TestClien
     body = {"day_key": tomorrow}
     first = client.post("/api/planner/generate", json=body)
     assert first.status_code == 201, first.text
-    blocks = first.json()["blocks"]
+    result = first.json()
+    assert result["unplaced_top3"] == []
+    blocks = result["plan"]["blocks"]
     review = [b for b in blocks if b["kind"] == "review"]
     assert len(review) == 1 and review[0]["review_item_ids"] == [item["id"]]
     admin = [b for b in blocks if b["kind"] == "admin"]
@@ -134,7 +136,14 @@ def test_generate_draft_includes_review_and_application_blocks(client: TestClien
     assert client.post("/api/planner/generate", json=body).status_code == 409
     again = client.post("/api/planner/generate", json={**body, "replace": True})
     assert again.status_code == 200, again.text
-    assert any(b["kind"] == "review" for b in again.json()["blocks"])
+    assert any(b["kind"] == "review" for b in again.json()["plan"]["blocks"])
+
+    pinned = client.post(
+        "/api/planner/generate", json={**body, "replace": True, "top3": ["fix my website"]}
+    )
+    assert pinned.status_code == 200, pinned.text
+    assert pinned.json()["unplaced_top3"] == ["fix my website"]
+    assert not any("website" in b["action"] for b in pinned.json()["plan"]["blocks"])
 
 
 def test_cube_stats_need_five_solves_for_ao5(client: TestClient) -> None:

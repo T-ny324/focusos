@@ -88,6 +88,13 @@ class DraftInput:
 
 
 @dataclass
+class DraftResult:
+    blocks: list[BlockIn]
+    unplaced_top3: list[str]  # top3 entries that got no block, verbatim and in order
+    dropped_minutes: int  # fixed-block minutes that did not fit the budget or the window
+
+
+@dataclass
 class _Item:
     track_key: str
     minutes: int
@@ -99,6 +106,11 @@ class _Item:
     allocated: bool = False  # produced by the deficit loop (top3 may rewrite its action)
     tier: int = 0
     custom_action: bool = False
+    fixed: bool = False
+
+
+def _plural(count: int, noun: str) -> str:
+    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
 
 
 def _clip(text: str) -> str:
@@ -141,10 +153,11 @@ def _fixed_items(inp: DraftInput, by_key: dict[str, TrackInfo]) -> list[_Item]:
             _Item(
                 track_key=track_key,
                 minutes=max(REVIEW_MIN, min(REVIEW_MAX, REVIEW_PER_ITEM * count)),
-                action=f"Review {count} due {group.kind} questions",
+                action="Review " + _plural(count, f"due {group.kind} question"),
                 kind=BlockKind.REVIEW,
                 preset=PresetKind.POMODORO,
                 group=G_REVIEW,
+                fixed=True,
                 review_item_ids=list(group.item_ids),
             )
         )
@@ -159,12 +172,13 @@ def _fixed_items(inp: DraftInput, by_key: dict[str, TrackInfo]) -> list[_Item]:
             _Item(
                 track_key=track_key,
                 minutes=_work(inp, track.preset),
-                action=f"{target} {kind} questions",
+                action=_plural(target, f"{kind} question"),
                 kind=BlockKind.FOCUS,
                 preset=track.preset,
                 group=_group_for_tier(track.tier),
                 tier=track.tier,
                 custom_action=True,
+                fixed=True,
             )
         )
 
@@ -175,7 +189,7 @@ def _fixed_items(inp: DraftInput, by_key: dict[str, TrackInfo]) -> list[_Item]:
         )
         if inp.sent_today < inp.applications_per_day or near:
             count = max(1, inp.applications_per_day - inp.sent_today)
-            action = f"Send {count} applications"
+            action = f"Send {_plural(count, 'application')}"
             if near:
                 due = ", ".join(
                     f"{d.company} ({d.deadline.isoformat()})" for d in near[:MAX_DEADLINES_SHOWN]
@@ -191,6 +205,7 @@ def _fixed_items(inp: DraftInput, by_key: dict[str, TrackInfo]) -> list[_Item]:
                     group=G_ADMIN,
                     tier=by_key["applications"].tier,
                     custom_action=True,
+                    fixed=True,
                 )
             )
 
@@ -208,6 +223,7 @@ def _fixed_items(inp: DraftInput, by_key: dict[str, TrackInfo]) -> list[_Item]:
                 group=G_TIER3,
                 tier=3,
                 custom_action=True,
+                fixed=True,
             )
         )
     return items
@@ -286,24 +302,36 @@ def _match_track(entry: str, tracks: list[TrackInfo]) -> TrackInfo | None:
     return best[2] if best else None
 
 
-def _apply_top3(inp: DraftInput, allocated: list[_Item], remaining: int) -> list[_Item]:
-    """Returns extra items created for matched entries that got no block."""
+def _apply_top3(
+    inp: DraftInput, allocated: list[_Item], remaining: int
+) -> tuple[list[_Item], list[tuple[str, _Item | None]]]:
+    """Returns (extra items created for matched entries, [(entry, item or None)] in input order).
+
+    A matched entry becomes the action verbatim of the track's next unused allocated block (first
+    entry -> first block, second -> second); if the track has none left a preset-length block is
+    created when >= MIN_BLOCK budget minutes remain. Everything else is unplaced (None)."""
     extra: list[_Item] = []
-    unmatched: list[str] = []
+    result: list[tuple[str, _Item | None]] = []
     for raw in inp.top3:
         entry = raw.strip()
         if not entry:
             continue
         track = _match_track(entry, inp.tracks)
         if track is None:
-            unmatched.append(entry)
+            result.append((entry, None))
             continue
         target = next(
-            (i for i in allocated + extra if i.track_key == track.key and i.allocated), None
+            (
+                i
+                for i in allocated + extra
+                if i.track_key == track.key and i.allocated and not i.custom_action
+            ),
+            None,
         )
         if target is None:
             minutes = min(_work(inp, track.preset), remaining)
             if minutes < MIN_BLOCK:
+                result.append((entry, None))
                 continue
             remaining -= minutes
             target = _Item(
@@ -317,22 +345,20 @@ def _apply_top3(inp: DraftInput, allocated: list[_Item], remaining: int) -> list
                 tier=track.tier,
             )
             extra.append(target)
-        elif target.custom_action:
-            continue
-        target.action = _clip(f"{track.name}: {entry}")
+        # The match means the entry already names the track, so it is the action verbatim.
+        target.action = _clip(entry)
         target.custom_action = True
-    free = [i for i in allocated + extra if i.tier == 1 and i.allocated and not i.custom_action]
-    names = {t.key: t.name for t in inp.tracks}
-    for item, entry in zip(free, unmatched, strict=False):
-        item.action = _clip(f"{names[item.track_key]}: {entry}")
-        item.custom_action = True
-    return extra
+        result.append((entry, target))
+    return extra, result
 
 
 # --- step 6: scheduling --------------------------------------------------------------
 
 
-def _schedule(inp: DraftInput, items: list[_Item], by_key: dict[str, TrackInfo]) -> list[BlockIn]:
+def _schedule(
+    inp: DraftInput, items: list[_Item], by_key: dict[str, TrackInfo]
+) -> tuple[list[BlockIn], dict[int, int]]:
+    """Returns the blocks and {id(item): minutes placed}."""
     ws, we = _to_minutes(inp.window_start), _to_minutes(inp.window_end)
     ordered = sorted(items, key=lambda i: i.group)  # stable
     lunch = ws < LUNCH_AT < we
@@ -412,7 +438,8 @@ def _schedule(inp: DraftInput, items: list[_Item], by_key: dict[str, TrackInfo])
             previous = item
 
     placed.sort(key=lambda p: p[0])
-    return [
+    minutes_placed = {id(item): end - start for start, end, item in placed}
+    blocks = [
         BlockIn(
             start_time=_minutes_to_time(start),
             end_time=_minutes_to_time(end),
@@ -425,19 +452,31 @@ def _schedule(inp: DraftInput, items: list[_Item], by_key: dict[str, TrackInfo])
         )
         for start, end, item in placed
     ]
+    return blocks, minutes_placed
 
 
 # --- entry point ---------------------------------------------------------------------
 
 
-def build_draft(inp: DraftInput) -> list[BlockIn]:
+def build_draft(inp: DraftInput) -> DraftResult:
     ws, we = _to_minutes(inp.window_start), _to_minutes(inp.window_end)
     if we <= ws:
         raise ValueError("window_end must be after window_start")
     by_key = {t.key: t for t in inp.tracks}
-    fixed = _fixed_items(inp, by_key)
-    remaining = max(0, inp.budget - sum(i.minutes for i in fixed))
+    # Fixed blocks are charged against the budget in priority order and dropped if they don't fit.
+    remaining = max(0, inp.budget)
+    fixed: list[_Item] = []
+    dropped = 0
+    for item in _fixed_items(inp, by_key):
+        if item.minutes <= remaining:
+            fixed.append(item)
+            remaining -= item.minutes
+        else:
+            dropped += item.minutes
     allocated = _allocate(inp, fixed, remaining)
     remaining = max(0, remaining - sum(i.minutes for i in allocated))
-    extra = _apply_top3(inp, allocated, remaining)
-    return _schedule(inp, fixed + allocated + extra, by_key)
+    extra, top3 = _apply_top3(inp, allocated, remaining)
+    blocks, minutes_placed = _schedule(inp, fixed + allocated + extra, by_key)
+    dropped += sum(i.minutes - minutes_placed.get(id(i), 0) for i in fixed)
+    unplaced = [e for e, item in top3 if item is None or id(item) not in minutes_placed]
+    return DraftResult(blocks, unplaced, dropped)

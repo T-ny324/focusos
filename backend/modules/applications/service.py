@@ -106,8 +106,12 @@ class ApplicationsService:
         fields = {k: _clean(getattr(data, k)) for k in ("next_action", "url", "notes")}
         for name, value in (("company", company), ("role", role), *fields.items()):
             _check_len(name, value)
-        day = today_key()
+        today = today_key()
         sent = data.stage in SENT
+        applied_day = (data.applied_day or today) if sent else None
+        if applied_day is not None:
+            parse_day_key(applied_day)
+        day = today
         now = now_utc()
         row = Application(
             company=company,
@@ -116,7 +120,7 @@ class ApplicationsService:
             stage=data.stage,
             deadline=data.deadline,
             priority=data.priority,
-            applied_day=day if sent else None,
+            applied_day=applied_day,
             created_at=now,
             updated_at=now,
             **fields,
@@ -125,7 +129,10 @@ class ApplicationsService:
         self.session.commit()
         bus.publish(
             ApplicationUpdated(
-                application_id=row.id, stage=row.stage.value, newly_applied=sent, day_key=day
+                application_id=row.id,
+                stage=row.stage.value,
+                newly_applied=sent and applied_day == today,
+                day_key=day,
             )
         )
         return schemas.ApplicationOut.model_validate(row)
@@ -217,5 +224,16 @@ class ApplicationsService:
     def deadlines(self, days: int = 7) -> list[schemas.ApplicationOut]:
         limit = parse_day_key(today_key()) + timedelta(days=max(0, days))
         rows = [r for r in self._active() if r.deadline is not None and r.deadline <= limit]
+        rows.sort(key=_due_key)
+        return _out(rows)
+
+    def unsent_deadlines(self, from_day: DayKey, days: int = 7) -> list[schemas.ApplicationOut]:
+        """Active, not-yet-sent rows due by from_day + days (overdue included), soonest first."""
+        limit = parse_day_key(from_day) + timedelta(days=max(0, days))
+        rows = [
+            r
+            for r in self._active()
+            if r.deadline is not None and r.deadline <= limit and r.stage not in SENT
+        ]
         rows.sort(key=_due_key)
         return _out(rows)

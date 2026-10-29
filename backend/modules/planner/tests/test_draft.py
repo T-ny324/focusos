@@ -12,6 +12,7 @@ from backend.core.types import BlockKind, PresetKind
 from backend.modules.planner.draft import (
     Deadline,
     DraftInput,
+    DraftResult,
     ReviewGroup,
     TrackInfo,
     build_draft,
@@ -34,7 +35,7 @@ def track(
     return TrackInfo(key, name or key.title(), tier, weight, target, preset, done)
 
 
-def draft(tracks: list[TrackInfo], **overrides: Any) -> list[BlockIn]:
+def draft_result(tracks: list[TrackInfo], **overrides: Any) -> DraftResult:
     params: dict[str, Any] = {
         "day_key": DAY,
         "budget": 480,
@@ -44,6 +45,10 @@ def draft(tracks: list[TrackInfo], **overrides: Any) -> list[BlockIn]:
     }
     params.update(overrides)
     return build_draft(DraftInput(**params))
+
+
+def draft(tracks: list[TrackInfo], **overrides: Any) -> list[BlockIn]:
+    return draft_result(tracks, **overrides).blocks
 
 
 def minutes(block: BlockIn) -> int:
@@ -77,7 +82,7 @@ def test_review_blocks_clamp_and_cover_the_mvd_track() -> None:
             ReviewGroup("leetcode", tuple(range(10, 30))),  # 80 -> 45
         ],
         mvd_questions={"probability": 3, "leetcode": 1},
-        budget=0,
+        budget=67,
     )
     reviews = [b for b in blocks if b.kind == BlockKind.REVIEW]
     assert [(b.track_key, minutes(b)) for b in reviews] == [
@@ -104,12 +109,12 @@ def test_minimum_viable_day_blocks_use_the_preset_work_length() -> None:
     blocks = draft(
         tracks,
         mvd_questions={"probability": 3, "leetcode": 1, "brainteaser": 0},
-        budget=0,
+        budget=75,
     )
     got = {b.track_key: (minutes(b), b.action) for b in blocks}
     assert got == {
         "probability": (25, "3 probability questions"),
-        "leetcode": (50, "1 leetcode questions"),
+        "leetcode": (50, "1 leetcode question"),
     }
 
 
@@ -120,7 +125,7 @@ def test_applications_block_with_nearest_deadlines() -> None:
         sent_today=0,
         applications_per_day=2,
         deadlines=deadlines,
-        budget=0,
+        budget=45,
     )
     (apps,) = blocks
     assert apps.kind == BlockKind.ADMIN and minutes(apps) == 45
@@ -198,6 +203,10 @@ def test_fixed_blocks_use_the_budget_first() -> None:
     )
     assert [minutes(b) for b in blocks] == [25, 25]  # 25 fixed + 35 -> 25 then 10 < 15 stops
     assert blocks[0].action == "3 probability questions"
+    assert (
+        draft([track("leetcode")], mvd_questions={"leetcode": 1}, budget=25, top3=[])[0].action
+        == "1 leetcode question"
+    )
 
 
 def test_pomodoros_are_separated_by_the_preset_break() -> None:
@@ -273,14 +282,14 @@ def test_top3_matches_tracks_case_insensitively() -> None:
     first: dict[str, str] = {}
     for b in blocks:
         first.setdefault(b.track_key, b.action)
-    assert first["fpga"] == "FPGA: Finish FPGA UART TX"
-    assert first["probability"] == "Probability: PROBABILITY set 3 Q1-5"
+    assert first["fpga"] == "Finish FPGA UART TX"
+    assert first["probability"] == "PROBABILITY set 3 Q1-5"
     assert by_track  # every track present
 
 
 def test_top3_only_rewrites_the_first_block_of_a_track() -> None:
     blocks = draft([track("probability", target=2100)], top3=["probability set 3"], budget=75)
-    assert blocks[0].action == "Probability: probability set 3"
+    assert blocks[0].action == "probability set 3"
     assert blocks[1].action.startswith("Probability: continue weekly target")
 
 
@@ -291,24 +300,90 @@ def test_top3_matched_track_without_allocation_gets_a_block_if_budget_allows() -
     ]
     blocks = draft(tracks, top3=["fpga: wire up the clock"], budget=480)
     fpga = [b for b in blocks if b.track_key == "fpga"]
-    assert (
-        len(fpga) == 1
-        and minutes(fpga[0]) == 50
-        and fpga[0].action == "FPGA: fpga: wire up the clock"
-    )
+    assert len(fpga) == 1 and minutes(fpga[0]) == 50 and fpga[0].action == "fpga: wire up the clock"
     tight = draft(tracks, top3=["fpga: wire up the clock"], budget=15)
     assert [b.track_key for b in tight] == ["alpha"]  # no budget left for a new block
 
 
-def test_unmatched_top3_goes_to_the_highest_scoring_tier1_blocks_in_order() -> None:
+def test_unmatched_top3_is_never_pinned_to_a_track() -> None:
     tracks = [track("alpha", target=2100), track("beta", target=2100, done=1000)]
-    blocks = draft(tracks, top3=["call the bank", "buy milk", "walk"], budget=75)
-    # alpha has the bigger deficit, so it is picked first; three blocks, three entries
-    assert [b.track_key for b in blocks] == ["alpha", "alpha", "alpha"]
-    assert [b.action for b in blocks[:2]] == ["Alpha: call the bank", "Alpha: buy milk"]
-    assert blocks[2].action == "Alpha: walk"
-    more = draft(tracks, top3=["x1 call", "x2 call", "x3 call", "x4 call"], budget=75)
-    assert [b.action for b in more].count("Alpha: x4 call") == 0  # extra entries are dropped
+    result = draft_result(tracks, top3=["call the bank", "buy milk", "walk"], budget=75)
+    assert result.unplaced_top3 == ["call the bank", "buy milk", "walk"]
+    assert all(b.action.startswith("Alpha: continue") for b in result.blocks)
+
+
+def test_two_entries_for_one_track_take_its_first_and_second_blocks() -> None:
+    result = draft_result(
+        [track("probability", target=2100)],
+        top3=["probability set 3", "probability set 4"],
+        budget=75,
+    )
+    assert [b.action for b in result.blocks[:2]] == ["probability set 3", "probability set 4"]
+    assert result.blocks[2].action.startswith("Probability: continue")
+    assert result.unplaced_top3 == []
+
+
+def test_second_entry_creates_a_block_when_budget_remains_else_is_reported() -> None:
+    tracks = [
+        track("alpha", target=105),
+        track("fpga", 2, name="FPGA", target=0),
+    ]
+    roomy = draft_result(tracks, top3=["fpga one", "fpga two"], budget=480)
+    assert [b.action for b in roomy.blocks if b.track_key == "fpga"] == ["fpga one", "fpga two"]
+    assert roomy.unplaced_top3 == []
+    tight = draft_result(tracks, top3=["fpga one", "fpga two"], budget=40)
+    assert tight.unplaced_top3 == ["fpga two"]  # 15 minutes left after alpha, one new block max
+    assert [b.action for b in tight.blocks if b.track_key == "fpga"] == ["fpga one"]
+
+
+def test_entry_naming_the_track_is_the_action_verbatim() -> None:
+    result = draft_result(
+        [track("fpga", name="FPGA", target=360)], top3=["finish fpga UART"], budget=25
+    )
+    assert [b.action for b in result.blocks] == ["finish fpga UART"]
+
+
+def test_zero_budget_drops_every_fixed_block() -> None:
+    result = draft_result(
+        [track("probability"), track("applications"), track("cube", 3)],
+        reviews=[ReviewGroup("probability", (1, 2, 3))],
+        mvd_questions={"leetcode": 1},
+        tier3_protected_minutes=20,
+        budget=0,
+    )
+    assert result.blocks == []
+    assert result.dropped_minutes == 12 + 45 + 20
+
+
+def test_fixed_blocks_are_dropped_in_priority_order_when_they_do_not_fit() -> None:
+    tracks = [track("probability"), track("leetcode"), track("applications")]
+    result = draft_result(
+        tracks,
+        reviews=[ReviewGroup("probability", (1, 2, 3))],  # 12
+        mvd_questions={"leetcode": 1},  # 25
+        budget=40,  # review + MVD fit (37); applications (45) dropped
+    )
+    assert [b.track_key for b in result.blocks] == ["probability", "leetcode"]
+    assert result.dropped_minutes == 45
+
+
+def test_window_dropped_fixed_minutes_are_counted() -> None:
+    result = draft_result(
+        [track("applications", target=0)],
+        budget=480,
+        window_start=time(9, 0),
+        window_end=time(9, 30),  # 45-minute admin block is shortened to 30
+    )
+    assert minutes(result.blocks[0]) == 30
+    assert result.dropped_minutes == 15
+
+
+def test_sent_applications_do_not_force_the_admin_block() -> None:
+    # The service passes only unsent deadlines; with the quota met there is no admin block.
+    result = draft_result(
+        [track("applications")], sent_today=1, applications_per_day=1, deadlines=[], budget=480
+    )
+    assert all(b.kind != BlockKind.ADMIN for b in result.blocks)
 
 
 def test_best_hours_move_tier1_blocks_when_confident() -> None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from statistics import mean
 
 from sqlalchemy import func, select
@@ -10,7 +11,7 @@ from sqlalchemy.orm import Session
 from backend.core.clock import DayKey, day_key_for, now_utc, today_key
 from backend.core.domain_events import ChessEntryLogged, CubeSolveLogged
 from backend.core.events import bus
-from backend.core.types import ChessEntryKind
+from backend.core.types import ChessEntryKind, CubePenalty
 from backend.modules.braingym import schemas
 from backend.modules.braingym.models import ChessEntry, CubeAlgorithm, CubeSolve
 
@@ -30,16 +31,19 @@ class ChessEntryNotFoundError(LookupError):
 
 
 def average_of(effective: list[int | None]) -> int | None:
-    """WCA average of a window: drop the single best and single worst (DNF/None is the worst);
-    two or more DNFs → None; otherwise the rounded mean of the rest. Windows under 3 → None."""
-    if len(effective) < 3:
+    """WCA average of a window. Windows under 3 -> None. Trim t from each end (a DNF is the worst):
+    t = 1 below 100 solves, t = ceil(0.05 * n) from 100 (5 for 100). More than t DNFs -> None;
+    otherwise the rounded mean of what is left."""
+    n = len(effective)
+    if n < 3:
         return None
+    trim = math.ceil(0.05 * n) if n >= 100 else 1
     dnfs = sum(1 for v in effective if v is None)
-    if dnfs >= 2:
+    if dnfs > trim:
         return None
     times = sorted(v for v in effective if v is not None)
-    # one DNF: it is the worst, so only the best of the times is dropped further
-    kept = times[1:] if dnfs else times[1:-1]
+    # the DNFs fill the top trim; the remaining top trim and the bottom trim drop real times
+    kept = times[trim : len(times) - (trim - dnfs)]
     return round(mean(kept))
 
 
@@ -94,6 +98,15 @@ class BraingymService:
         self.session.delete(row)
         self.session.commit()
 
+    def set_penalty(self, solve_id: int, penalty: CubePenalty) -> schemas.SolveOut:
+        """Set a solve's penalty (none, +2, dnf). No event; solved_at and day_key are unchanged."""
+        row = self.session.get(CubeSolve, solve_id)
+        if row is None:
+            raise SolveNotFoundError(solve_id)
+        row.penalty = penalty
+        self.session.commit()
+        return _solve_out(row)
+
     def list_solves(self, event: str = "333", limit: int = 100) -> list[schemas.SolveOut]:
         limit = max(1, min(1000, limit))
         rows = self.session.scalars(
@@ -105,8 +118,8 @@ class BraingymService:
         return [_solve_out(r) for r in rows]
 
     def solve_stats(self, event: str = "333") -> schemas.SolveStats:
-        """WCA-style aoN over the N most recent solves: drop best and worst, mean of the rest.
-        DNF is worst; 2+ DNFs → None. best_aoN = best rolling window in chronological order."""
+        """WCA-style aoN over the N most recent solves (see average_of: trim 1 each end, 5% for
+        ao100). DNF is worst. best_aoN = best rolling window in chronological order."""
         rows = self.session.scalars(
             select(CubeSolve)
             .where(CubeSolve.event == event)

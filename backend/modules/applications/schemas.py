@@ -23,6 +23,8 @@ class ApplicationCreate(BaseModel):
     url: str | None = None
     priority: int = Field(default=2, ge=1, le=3, description="1 = top target")
     notes: str | None = None
+    # Backfill: day the application was sent, when created already in a sent stage (default today).
+    applied_day: DayKey | None = None
 
 
 class ApplicationUpdate(BaseModel):

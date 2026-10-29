@@ -32,7 +32,14 @@ class SolveOut(BaseModel):
     day_key: DayKey
 
 
+class SolvePenaltyUpdate(BaseModel):
+    penalty: CubePenalty
+
+
 class SolveStats(BaseModel):
+    """ao5/ao12 trim the best and worst solve (<= 1 DNF); ao100 trims ceil(5%) = 5 from each end
+    (<= 5 DNFs). aoN is None when fewer than N solves or too many DNFs."""
+
     event: str
     count: int
     best_ms: int | None

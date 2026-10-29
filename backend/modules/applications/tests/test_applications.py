@@ -217,6 +217,33 @@ def test_deadlines(svc: ApplicationsService) -> None:
     assert len(svc.deadlines(60)) == 4
 
 
+def test_unsent_deadlines_from_day(svc: ApplicationsService) -> None:
+    mk(svc, "Sent", deadline=date(2026, 10, 1), stage=S.APPLIED)
+    mk(svc, "Overdue", deadline=date(2026, 10, 1))
+    mk(svc, "Edge", deadline=date(2026, 11, 4))
+    mk(svc, "Beyond", deadline=date(2026, 11, 5))
+    mk(svc, "Rej", deadline=date(2026, 10, 30), stage=S.REJECTED)
+    mk(svc, "None")
+    assert [a.company for a in svc.unsent_deadlines("2026-10-28")] == ["Overdue", "Edge"]
+    assert [a.company for a in svc.unsent_deadlines("2026-10-28", 0)] == ["Overdue"]
+    assert [a.company for a in svc.unsent_deadlines("2026-11-05")] == ["Overdue", "Edge", "Beyond"]
+
+
+def test_create_backfill_applied_day(
+    svc: ApplicationsService, events: list[ApplicationUpdated]
+) -> None:
+    app = mk(svc, "Old", stage=S.INTERVIEW, applied_day="2026-10-20")
+    assert app.applied_day == "2026-10-20"
+    backfilled = events[-1].newly_applied
+    summary = svc.summary("2026-10-28")
+    assert (summary.applied_today, summary.applied_this_week) == (0, 0)
+    today = mk(svc, "Today", stage=S.APPLIED, applied_day="2026-10-28")
+    assert backfilled is False
+    assert events[-1].newly_applied is True and today.applied_day == "2026-10-28"
+    assert mk(svc, "Default", stage=S.APPLIED).applied_day == "2026-10-28"
+    assert mk(svc, "Unsent", applied_day="2026-10-20").applied_day is None
+
+
 # --- API ----------------------------------------------------------------------
 
 

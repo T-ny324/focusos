@@ -29,7 +29,7 @@ Service methods: `get_plan`, `save_plan`, `next_block`, `start_block`, `skip_blo
 | GET | `/plan?day_key=` | `PlanOut` or `null`; `day_key` defaults to today |
 | POST | `/plan/copy` | `PlanCopyRequest` → copies a day's blocks into another day as new planned blocks (append; `replace` drops the target's untouched planned blocks); 404 no source plan, 422 same day |
 | PUT | `/plan` | `PlanSave` → `PlanOut` (upsert, see rules); 404 unknown track or block id; 422 bad times |
-| POST | `/generate` | `GenerateRequest` → `PlanOut`; **201** when the plan row is new, 200 when `replace` regenerated it; 409 `BlockStateError`; 422 `ValueError` |
+| POST | `/generate` | `GenerateRequest` → `GenerateResult { plan: PlanOut, unplaced_top3: list[str], dropped_minutes: int }`; **201** when the plan row is new, 200 when `replace` regenerated it; 409 `BlockStateError`; 422 `ValueError` |
 | GET | `/next?day_key=` | `NextBlock`: first planned block, minutes until it starts, overdue flag |
 | POST | `/blocks/{id}/start` | `BlockOut`; starts a focus session; 409 if not planned or a session is open |
 | POST | `/blocks/{id}/skip` | `SkipRequest` → `BlockOut`; 409 unless planned |
@@ -103,7 +103,7 @@ Malformed day keys → 422; `start` > `end` → 422.
 ## Depends on (service interfaces only)
 sessions (`start`, `current`, `today_summary`, `SessionStateError`), practice (`counts_by_kind`),
 tracks (`get_track`, `TrackNotFoundError`), habits (`checked_count`), `core.prefs`. M2 adds
-applications (`deadlines`, `sent_count`), profile (`best_hours`), practice (`due_reviews`) and sessions (`by_track`).
+applications (`unsent_deadlines`, `sent_count`), braingym (`minutes_by_track`), tracks (`log_minutes_by_track`), profile (`best_hours`), practice (`due_reviews`) and sessions (`by_track`).
 
 ## Tests
 `uv run pytest backend/modules/planner -q` — `tests/conftest.py` provides `clock` (freezes planner and
@@ -118,46 +118,61 @@ list[BlockIn]` (no DB), then `save_plan(..., source=RULE)`; every block is `plan
 1. **Target** = `day_key` or today. **Budget** = `available_minutes` or prefs `budget_minutes[weekday]`
    (negative → 422). **Window** = `window_start`/`window_end` or prefs `plan_window` (end <= start →
    `ValueError`/422). Nothing is scheduled outside the window; if the budget exceeds the window the draft
-   stops at the window end.
+   stops at the window end. **Today starts from now**: when the target day is today (`today_key()`), the
+   effective window start is `max(window_start, now_local rounded up to the next 5 minutes)`; if that
+   leaves < 15 minutes the call raises `ValueError("the planning window for today has already closed")`
+   (422). Other days ignore the clock.
 2. **Existing plan**: none → create. All blocks `planned` → `BlockStateError` (409) unless `replace=true`
-   (planned blocks are replaced via `save_plan`; same plan id, 200). Any block beyond `planned` (started,
-   done, skipped) → always 409 "in progress; edit it instead".
-3. **Fixed blocks** (they use the budget first and are never dropped for budget, only for the window):
+   (planned blocks are replaced via `save_plan`; same plan id, 200). The 409 reads `"a manual plan for
+   {day} already exists; pass replace=true to regenerate it"` when the plan's `source` is manual and
+   `"a rule-generated draft for {day} already exists; ..."` otherwise. Any block beyond `planned`
+   (started, done, skipped) → always 409 `"the plan for {day} is in progress; edit it instead"`.
+3. **Fixed blocks** are charged against the budget in priority order (review → MVD → applications →
+   Tier 3 protected) and **dropped** whole when they do not fit what is left; their minutes are returned
+   as `dropped_minutes`, together with the minutes lost to the window rule (a block shortened or dropped
+   at the window end). `available_minutes=0` therefore gives an empty plan with `dropped_minutes > 0`.
    a. *Review* (`kind=review`, pomodoro): one block per question kind with due items, on that kind's track
    (probability→`probability`, brainteaser→`brainteasers`, leetcode→`leetcode`; missing track skipped);
    minutes = clamp(4 × count, 10, 45); `review_item_ids` = the due ids (up to 500);
-   `"Review N due <kind> questions"`.
+   `"Review N due <kind> questions"` (`"Review 1 due <kind> question"`).
    b. *Minimum viable day* (focus): per `minimum_viable_day.questions` kind with target > 0 and an
    existing track, one block of the track preset's work length (pomodoro 25 / deepwork 50 / free 30, prefs
-   `presets`), `"<n> <kind> questions"`; skipped when a review block covers that track.
-   c. *Applications* (admin, track `applications`): when `sent_count(day) < applications_per_day` (prefs,
-   default 1) or any deadline is within 7 days; 45 min, `"Send <k> applications"` (k = quota left, at
-   least 1) + `" · due: Company (YYYY-MM-DD), …"` for up to 3 nearest deadlines.
+   `presets`), `"3 probability questions"` / `"1 leetcode question"`; skipped when a review block covers
+   that track.
+   c. *Applications* (admin, track `applications`): only **not-yet-sent** applications count for the
+   deadline trigger and the "due:" list (`ApplicationsService.unsent_deadlines(day_key, 7)`: deadline <=
+   plan day + 7, overdue-but-unsent included). Fires when `sent_count(day) < applications_per_day` (prefs,
+   default 1) or any such deadline exists; 45 min, `"Send 1 application"` / `"Send 2 applications"`
+   (k = quota left, at least 1) + `" · due: Company (YYYY-MM-DD), …"` for up to 3 nearest deadlines. A
+   sent application with a past deadline never forces the block.
    d. *Tier 3 protected* (focus, `free`): `tier3_protected_minutes` on the Tier 3 track with the largest
    weekly deficit; `"<name> — protected brain-gym time"`.
-4. **Deficit allocation** of the remaining budget. Per active track: `done` = finished focus minutes this
-   ISO week through the target day (`by_track`); `deficit = max(0, target − done − minutes given by
-   step 3)`; `per_day = ceil(deficit / days_left)` (days_left = target day..Sunday inclusive); score =
-   `tier_weight × track.weight × deficit / target` (0 when target is 0; zero scores are never picked).
-   Repeatedly give the best score (ties: lower tier, then track order) one block of its preset work
-   length, capped at its remaining allowance and the remaining budget; < 15 min → that track is done for
-   today. Scores are recomputed after each block (the deficit shrinks). Stops when budget < 15 or nobody
-   has allowance. Action: `"<name>: <top3 entry>"` or `"<name>: continue weekly target (<done>/<target>
-   min done)"`.
+4. **Deficit allocation** of the remaining budget. Per active track: **done = focus sessions + curriculum/
+   project logs + brain-gym logs** over the ISO week up to and including the plan day (`SessionsService.by_track`
+   + `TracksService.log_minutes_by_track` + `BraingymService.minutes_by_track`). A focus session that is
+   also logged as project work counts twice — log one or the other. `deficit = max(0, target − done − minutes
+   given by step 3)`; `per_day = ceil(deficit / days_left)` (days_left = target day..Sunday inclusive);
+   score = `tier_weight × track.weight × deficit / target` (0 when target is 0; zero scores are never
+   picked). Repeatedly give the best score (ties: lower tier, then track order) one block of its preset
+   work length, capped at its remaining allowance and the remaining budget; < 15 min → that track is done
+   for today. Scores are recomputed after each block. Stops when budget < 15 or nobody has allowance.
+   Action: `"<name>: continue weekly target (<done>/<target> min done)"`.
 5. **top3** (free text): an entry matches a track when the track key or name appears in it
-   (case-insensitive; longest match wins). A matched entry becomes the action of that track's first
-   deficit-allocated block (a new block of the preset length is added if it had none and the leftover
-   budget is >= 15). Unmatched entries become the action of the highest-scoring Tier 1 allocated blocks
-   in pick order; extras with no block left are dropped. **Limitation**: this is substring matching;
-   the M4 PlannerAgent does it with judgement.
+   (case-insensitive; longest match wins). A matched entry becomes the **action verbatim** (it already
+   names the track, so no `"<track>: "` prefix) of that track's next unused deficit-allocated block: two
+   entries for one track take its first and second blocks. If the track has no block left, a new
+   preset-length block is created when >= 15 budget minutes remain, otherwise the entry is reported.
+   **Unmatched entries are never pinned to a track**: `GenerateResult.unplaced_top3` returns every entry
+   without a block (unmatched, no budget, or its block fell outside the window) verbatim and in input
+   order. **Limitation**: substring matching; the M4 PlannerAgent does it with judgement.
 6. **Scheduling**: order = review, Tier 1 focus, applications admin, Tier 2, Tier 3 last. Blocks are
-   placed from the window start, with the preset's break (5 pomodoro / 10 deepwork / 5 free; `free` and
-   admin use the track default or 5) as a gap, plus a 45-minute lunch gap at the first block boundary at
-   or after 13:00 when the window spans 13:00. With `best_hours().confidence > 0` (M3) each Tier 1
-   focus block is anchored to the first free slot in the best-ranked hours inside the window and the
+   placed from the (effective) window start, with the preset's break (5 pomodoro / 10 deepwork / 5 free;
+   `free` and admin use the track default or 5) as a gap, plus a 45-minute lunch gap at the first block
+   boundary at or after 13:00 when the window spans 13:00. With `best_hours().confidence > 0` (M3) each
+   Tier 1 focus block is anchored to the first free slot in the best-ranked hours inside the window and the
    other blocks fill the earliest free gaps (lunch 13:00–13:45 reserved). A block that would cross the
    window end is shortened to the time left if that is >= 15 minutes (or its own length is shorter),
-   otherwise dropped.
+   otherwise dropped (fixed blocks' lost minutes go to `dropped_minutes`).
 7. Prefs read: `budget_minutes`, `plan_window`, `presets`, `tier_weights`, `tier3_protected_minutes`,
    `minimum_viable_day`, `applications_per_day` (new, default 1).
 

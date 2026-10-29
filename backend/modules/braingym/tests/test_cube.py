@@ -247,3 +247,48 @@ def test_minutes_on_day_solves(svc: BraingymService, frozen_now: datetime) -> No
     _solve(svc, 90000)
     _solve(svc, 60000)
     assert svc.minutes_on_day(DAY) == 3  # 150 s = 2.5 min, rounded half-up
+
+
+# --- ao12 / ao100 DNF tolerance, penalty edit ---------------------------------
+
+
+def test_ao12_one_dnf_ok_two_dnfs_none() -> None:
+    window: list[int | None] = [1000 + i for i in range(12)]
+    window[3] = None
+    assert average_of(window) is not None
+    window[7] = None
+    assert average_of(window) is None
+
+
+def test_ao100_trims_five_each_end_and_tolerates_five_dnfs() -> None:
+    times: list[int | None] = [1000 + i for i in range(100)]
+    assert average_of(times) == round(sum(range(1005, 1095)) / 90)
+    for i in range(5):
+        times[i * 10] = None
+    # DNFs fill the top trim, so 5 real times are dropped at the bottom only
+    assert average_of(times) is not None
+    times[99] = None
+    assert average_of(times) is None
+
+
+def test_set_penalty_keeps_time_and_day(
+    svc: BraingymService, frozen_now: datetime, events: list[DomainEvent]
+) -> None:
+    solve = svc.log_solve(schemas.SolveCreate(time_ms=12000))
+    events.clear()
+    out = svc.set_penalty(solve.id, CubePenalty.PLUS2)
+    assert (out.penalty, out.effective_ms, out.time_ms) == (CubePenalty.PLUS2, 14000, 12000)
+    assert (out.solved_at, out.day_key) == (solve.solved_at, solve.day_key)
+    assert svc.set_penalty(solve.id, CubePenalty.DNF).effective_ms is None
+    assert svc.set_penalty(solve.id, CubePenalty.NONE).effective_ms == 12000
+    assert events == []
+    with pytest.raises(SolveNotFoundError):
+        svc.set_penalty(999, CubePenalty.DNF)
+
+
+def test_set_penalty_api(client: TestClient) -> None:
+    sid = client.post("/api/braingym/solves", json={"time_ms": 9000}).json()["id"]
+    r = client.patch(f"/api/braingym/solves/{sid}", json={"penalty": "+2"})
+    assert r.status_code == 200 and r.json()["effective_ms"] == 11000
+    assert client.patch(f"/api/braingym/solves/{sid}", json={"penalty": "bad"}).status_code == 422
+    assert client.patch("/api/braingym/solves/999", json={"penalty": "dnf"}).status_code == 404
