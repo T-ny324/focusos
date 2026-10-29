@@ -216,3 +216,12 @@ export function useLogProjectEntry() {
     'Could not log the work',
   )
 }
+
+/** DELETE /tracks/projects/{id}/log/{entry_id} (204) */
+export function useDeleteProjectLogEntry() {
+  return useTracksMutation(
+    ({ id, entryId }: { id: number; entryId: number }) =>
+      api.delete<void>(`/tracks/projects/${id}/log/${entryId}`),
+    'Could not delete the log entry',
+  )
+}

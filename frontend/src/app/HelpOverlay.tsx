@@ -1,11 +1,21 @@
 import { useState } from 'react'
 import { Kbd } from '@/components/ui/Kbd'
-import { registry, useHotkey } from '@/lib/hotkeys'
+import { registry, useHotkey, useModalDepth } from '@/lib/hotkeys'
 
 export function HelpOverlay() {
   const [open, setOpen] = useState(false)
-  useHotkey('?', () => setOpen((o) => !o), 'Show keyboard shortcuts', { group: 'Shell' })
-  useHotkey('esc', () => setOpen(false), 'Close overlay', { group: 'Shell', whileTyping: true })
+  useModalDepth(open)
+  // `?` stays available inside dialogs (modal scope) so the overlay can list their keys.
+  useHotkey('?', () => setOpen((o) => !o), 'Show keyboard shortcuts', {
+    group: 'Shell',
+    scope: 'modal',
+  })
+  useHotkey('esc', () => setOpen(false), 'Close overlay', {
+    group: 'Shell',
+    whileTyping: true,
+    scope: 'modal',
+    enabled: open,
+  })
   if (!open) return null
   const groups = new Map<string, ReturnType<typeof registry.list>>()
   for (const b of registry.list()) {

@@ -2,7 +2,7 @@ import { useState, type FormEvent, type KeyboardEvent } from 'react'
 import { Button, Dialog, Field, Input, Segmented, Select, Textarea } from '@/components/ui'
 import { useCreateApplication, useUpdateApplication } from './api'
 import { ROLE_TYPES, STAGES } from './labels'
-import { emptyForm, formFrom, toPatch, type ApplicationForm } from './pipeline'
+import { emptyForm, formFrom, isSentStage, toPatch, type ApplicationForm } from './pipeline'
 import type { ApplicationOut, ApplicationStage, RoleType } from './types'
 
 const FORM_ID = 'application-form'
@@ -45,6 +45,7 @@ function ApplicationFormBody({
           next_action: orNull(form.next_action),
           url: orNull(form.url),
           notes: orNull(form.notes),
+          applied_day: isSentStage(form.stage) ? orNull(form.applied_day) : null,
         },
         { onSuccess: onDone },
       )
@@ -110,6 +111,15 @@ function ApplicationFormBody({
             />
           </Field>
         </div>
+        {!editing && isSentStage(form.stage) ? (
+          <Field label="Applied on" hint="optional · defaults to today">
+            <Input
+              type="date"
+              value={form.applied_day}
+              onChange={(e) => set('applied_day', e.target.value)}
+            />
+          </Field>
+        ) : null}
         <Field label="Next action">
           <Input
             value={form.next_action}

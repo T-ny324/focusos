@@ -143,9 +143,15 @@ export function useTrend(weeks: number) {
 
 // --- mutations (invalidate this feature and the Today page) -------------------------------
 
-function invalidateAfterChange(qc: QueryClient): void {
-  void qc.invalidateQueries({ queryKey: practiceKeys.all })
-  void qc.invalidateQueries({ queryKey: ['today'] })
+/**
+ * Returns the invalidation promise so a mutation's `onSuccess` can `return` it: TanStack then keeps
+ * `isPending` true until the refetch lands, which stops a double keypress rating the same item.
+ */
+function invalidateAfterChange(qc: QueryClient): Promise<unknown> {
+  return Promise.all([
+    qc.invalidateQueries({ queryKey: practiceKeys.all }),
+    qc.invalidateQueries({ queryKey: ['today'] }),
+  ])
 }
 
 export function useLogQuestion() {

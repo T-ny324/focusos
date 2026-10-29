@@ -26,3 +26,16 @@ export function formatSolve(timeMs: number, penalty: CubePenalty): string {
 export function penaltyLabel(penalty: CubePenalty): string {
   return penalty === 'dnf' ? 'DNF' : penalty === '+2' ? '+2' : ''
 }
+
+/** "mean 14.21 · 37 solves, 2 DNF" (DNF part only when known and non-zero). */
+export function meanSummary(
+  meanMs: number | null,
+  count: number | undefined,
+  dnf: number | undefined,
+): string {
+  const parts = [`mean ${formatStat(meanMs)}`]
+  if (count !== undefined) {
+    parts.push(`${count} solve${count === 1 ? '' : 's'}${dnf ? `, ${dnf} DNF` : ''}`)
+  }
+  return parts.join(' · ')
+}

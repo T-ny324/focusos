@@ -61,11 +61,13 @@ function SkipDialogBody({ block, onClose }: { block: BlockOut; onClose: () => vo
     whileTyping: true,
     enabled: picking,
     group: 'Skip dialog',
+    scope: 'modal',
   })
   usePlannerHotkey('enter', () => setSmallest(true), 'Offer the 2-minute version', {
     whileTyping: true,
     enabled: skipped && !smallest,
     group: 'Skip dialog',
+    scope: 'modal',
   })
 
   return (

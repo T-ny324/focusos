@@ -76,11 +76,13 @@ function ProjectForm({
 
   function submit() {
     if (pending || !valid) return
+    // Editing: an empty string is the backend's "clear to null"; null would mean "leave unchanged".
+    const empty = project ? '' : null
     const fields = {
       name: name.trim(),
       goal: goal.trim(),
-      next_action: nextAction.trim() === '' ? null : nextAction.trim(),
-      blockers: blockers.trim() === '' ? null : blockers.trim(),
+      next_action: nextAction.trim() === '' ? empty : nextAction.trim(),
+      blockers: blockers.trim() === '' ? empty : blockers.trim(),
     }
     if (project) {
       update.mutate(

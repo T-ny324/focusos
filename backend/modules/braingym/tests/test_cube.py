@@ -82,6 +82,7 @@ def test_stats_empty(svc: BraingymService, frozen_now: datetime) -> None:
     s = svc.solve_stats()
     assert s.count == 0
     assert s.today_count == 0
+    assert s.dnf_count == 0
     assert (s.best_ms, s.mean_ms, s.ao5_ms, s.ao12_ms, s.ao100_ms) == (None,) * 5
     assert (s.best_ao5_ms, s.best_ao12_ms) == (None, None)
 
@@ -96,6 +97,7 @@ def test_stats_best_mean_and_dnf(svc: BraingymService, advance: object) -> None:
     assert s.mean_ms == 16000
     assert s.ao5_ms is None
     assert s.today_count == 3
+    assert s.dnf_count == 1
 
 
 def test_stats_ao5_uses_most_recent_five(svc: BraingymService, advance: object) -> None:

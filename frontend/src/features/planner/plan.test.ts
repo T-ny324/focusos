@@ -4,6 +4,8 @@ import {
   countByStatus,
   defaultBlockMinutes,
   draftSummary,
+  replaceDialogTitle,
+  reviewDueLabel,
   intentionText,
   isDirty,
   isEditable,
@@ -230,6 +232,39 @@ describe('draft helpers', () => {
   it('draftSummary', () => {
     expect(draftSummary(1, 25)).toBe('Draft: 1 block, 25 min')
     expect(draftSummary(4, 150)).toBe('Draft: 4 blocks, 150 min')
+  })
+  it('draftSummary with unplaced items and dropped minutes', () => {
+    expect(draftSummary(3, 90, ['Mock exam', 'Read paper'])).toBe(
+      "Draft: 3 blocks, 90 min · couldn't place: Mock exam; Read paper",
+    )
+    expect(draftSummary(3, 90, [], 20)).toBe(
+      'Draft: 3 blocks, 90 min · 20 min dropped (over budget)',
+    )
+    expect(draftSummary(1, 25, ['A'], 5)).toBe(
+      "Draft: 1 block, 25 min · couldn't place: A · 5 min dropped (over budget)",
+    )
+  })
+  it('replaceDialogTitle depends on the conflict', () => {
+    expect(
+      replaceDialogTitle(
+        'a manual plan for 2026-10-29 already exists; pass replace=true to regenerate it',
+      ),
+    ).toBe('Replace your manual plan?')
+    expect(
+      replaceDialogTitle(
+        'a rule-generated draft for 2026-10-29 already exists; pass replace=true to regenerate it',
+      ),
+    ).toBe('Replace the current draft?')
+    expect(
+      isReplaceableConflict(
+        'a manual plan for 2026-10-29 already exists; pass replace=true to regenerate it',
+      ),
+    ).toBe(true)
+  })
+  it('reviewDueLabel', () => {
+    expect(reviewDueLabel(undefined)).toBeNull()
+    expect(reviewDueLabel(0)).toBe('none due')
+    expect(reviewDueLabel(7)).toBe('7 due now')
   })
   it('reviewItemsLabel', () => {
     expect(reviewItemsLabel('review', [1, 2])).toBe('2 items')

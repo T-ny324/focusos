@@ -9,7 +9,10 @@ Public exports (`index.ts`): `PracticePage`, `QuickLogForm({ onLogged?, autoFocu
 
 Review mode (M2, `ReviewDialog` + `ReviewQueueCard`, logic in `reviews.ts`): `r` opens it from the Practice
 page; in the dialog `space` reveals the insight (automatic if none), `1–4` rate again/hard/good/easy,
-`enter` rates good (reveals first when hidden), `x` removes the item ("I know this"), `esc` closes.
+`enter` rates good (reveals first when hidden), `x` twice within 2 s removes the item ("I know this"; a single
+press only arms it), `esc` closes. Rating drops the item from the local queue at once and rating keys are
+ignored while a mutation (including its refetch) is pending, so an item can never be rated twice. `r` is off
+while the edit dialog is open.
 Questions table: ↻ marks queued rows, the ↻ button enqueues.
 
 Hotkeys (group "Practice"): `q` opens the quick-log dialog; `alt+s` / `alt+f` / `alt+h` set the

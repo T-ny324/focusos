@@ -1,6 +1,6 @@
 import { useRef, useState, type KeyboardEvent } from 'react'
 import { Button, Dialog, Field, Input, useToast } from '@/components/ui'
-import { useLogProjectEntry, useProjectLog } from './api'
+import { useDeleteProjectLogEntry, useLogProjectEntry, useProjectLog } from './api'
 import { formatMinutesCompact } from './progress'
 import { parseMinutesInput } from './projects'
 import type { ProjectOut } from './types'
@@ -35,6 +35,7 @@ function LogForm({ project, onClose }: { project: ProjectOut; onClose: () => voi
   const { toast } = useToast()
   const log = useLogProjectEntry()
   const recent = useProjectLog(project.id, 5)
+  const removeEntry = useDeleteProjectLogEntry()
 
   const minutes = parseMinutesInput(minutesText)
 
@@ -83,13 +84,14 @@ function LogForm({ project, onClose }: { project: ProjectOut; onClose: () => voi
               placeholder="e.g. got the TX state machine passing in sim"
             />
           </Field>
-          <Field label="Minutes" error={minutes === null ? '45, 1h30…' : null}>
+          <Field label="Minutes" error={minutes === null ? '45, 1h30… (max 24h)' : null}>
             <Input
               inputMode="text"
               value={minutesText}
               onChange={(e) => setMinutesText(e.target.value)}
               onKeyDown={onKey}
               placeholder="0"
+              aria-label="Minutes (max 1440)"
             />
           </Field>
         </div>
@@ -126,6 +128,22 @@ function LogForm({ project, onClose }: { project: ProjectOut; onClose: () => voi
                 <span className="shrink-0 font-mono text-muted">
                   {e.minutes > 0 ? formatMinutesCompact(e.minutes) : '—'}
                 </span>
+                <button
+                  type="button"
+                  aria-label="Delete entry"
+                  title="Delete entry"
+                  disabled={removeEntry.isPending}
+                  className="shrink-0 px-1 text-muted hover:text-bad"
+                  onClick={() => {
+                    if (!window.confirm(`Delete this entry (“${e.text}”)?`)) return
+                    removeEntry.mutate(
+                      { id: project.id, entryId: e.id },
+                      { onSuccess: () => toast('Entry deleted', 'ok') },
+                    )
+                  }}
+                >
+                  ×
+                </button>
               </li>
             ))}
           </ul>

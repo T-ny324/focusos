@@ -34,13 +34,47 @@ export interface DeadlineLabel {
   soon: boolean
 }
 
-/** "in 3 d", "today", "2 d overdue"; "—" when there is no deadline. */
-export function deadlineLabel(deadline: string | null, todayKey: string): DeadlineLabel {
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/** Stages where the application has been sent (or is over): a deadline no longer applies. */
+export const CLOSED_DEADLINE_STAGES: readonly ApplicationStage[] = [
+  'applied',
+  'online_test',
+  'interview',
+  'final',
+  'offer',
+  'rejected',
+  'withdrawn',
+]
+
+/** "2026-11-05" → "5 Nov". */
+export function shortDay(key: string): string {
+  const [, m, d] = key.split('-').map(Number)
+  return `${d} ${MONTHS[(m || 1) - 1]}`
+}
+
+/**
+ * "in 3 d", "today", "2 d overdue"; "—" when there is no deadline. Once the application is sent
+ * (applied and later) the deadline is history: muted "closed 5 Nov", never overdue.
+ */
+export function deadlineLabel(
+  deadline: string | null,
+  todayKey: string,
+  stage?: ApplicationStage,
+): DeadlineLabel {
   if (!deadline) return { text: '—', overdue: false, soon: false }
+  if (stage && CLOSED_DEADLINE_STAGES.includes(stage)) {
+    return { text: `closed ${shortDay(deadline)}`, overdue: false, soon: false }
+  }
   const diff = dayNumber(deadline) - dayNumber(todayKey)
   if (diff < 0) return { text: `${-diff} d overdue`, overdue: true, soon: false }
   if (diff === 0) return { text: 'today', overdue: false, soon: true }
   return { text: `in ${diff} d`, overdue: false, soon: diff <= 3 }
+}
+
+/** Stages in which the "Applied on" date makes sense when creating directly. */
+export function isSentStage(stage: ApplicationStage): boolean {
+  return ['applied', 'online_test', 'interview', 'final', 'offer'].includes(stage)
 }
 
 /** "today", "1 d ago", "12 d ago" from an ISO timestamp, by local calendar day. */
@@ -78,6 +112,8 @@ export interface ApplicationForm {
   next_action: string
   url: string
   notes: string
+  /** Create only: "YYYY-MM-DD" backfill when starting in a sent stage. */
+  applied_day: string
 }
 
 export function emptyForm(): ApplicationForm {
@@ -91,6 +127,7 @@ export function emptyForm(): ApplicationForm {
     next_action: '',
     url: '',
     notes: '',
+    applied_day: '',
   }
 }
 
@@ -105,6 +142,7 @@ export function formFrom(app: ApplicationOut): ApplicationForm {
     next_action: app.next_action ?? '',
     url: app.url ?? '',
     notes: app.notes ?? '',
+    applied_day: app.applied_day ?? '',
   }
 }
 

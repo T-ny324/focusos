@@ -23,7 +23,7 @@ export function PracticePage() {
   const [reviewing, setReviewing] = useState(false)
   useHotkey('r', () => setReviewing(true), 'Review due questions', {
     group: 'Practice',
-    enabled: !reviewing,
+    enabled: !reviewing && editing === null,
   })
 
   const counts = today.data

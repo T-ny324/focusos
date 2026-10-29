@@ -48,6 +48,7 @@ class SolveStats(BaseModel):
     ao12_ms: int | None
     ao100_ms: int | None
     today_count: int
+    dnf_count: int
     best_ao5_ms: int | None
     best_ao12_ms: int | None
 

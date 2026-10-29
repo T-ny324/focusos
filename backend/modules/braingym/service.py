@@ -147,6 +147,7 @@ class BraingymService:
             ao12_ms=current(12),
             ao100_ms=current(100),
             today_count=sum(1 for r in rows if r.day_key == today),
+            dnf_count=sum(1 for e in eff if e is None),
             best_ao5_ms=best(5),
             best_ao12_ms=best(12),
         )

@@ -58,22 +58,37 @@ export function MorningPlanCard({
       />
     )
   }
-  return <MorningPlanDone day={day.data} dayKey={dayKey} onEdit={() => setEditing(true)} />
+  return (
+    <MorningPlanDone
+      day={day.data}
+      dayKey={dayKey}
+      active={active}
+      onEdit={() => setEditing(true)}
+    />
+  )
 }
 
-/** Secondary action once the top 3 is saved. Button only (click, or Tab + Enter): no hotkey. */
-function DraftFromTop3({ top3, dayKey }: { top3: string[]; dayKey?: string }) {
+/** Secondary action once the top 3 is saved: button, or `mod+g` while this card is `active`. */
+function DraftFromTop3({
+  top3,
+  dayKey,
+  active,
+}: {
+  top3: string[]
+  dayKey?: string
+  active: boolean
+}) {
   const draft = useDraftFlow()
   const navigate = useNavigate()
+  const run = () => draft.generate({ day_key: dayKey ?? null, top3 }, () => navigate('/planner'))
+  const runRef = useLatestRef(run)
+  useHotkey('mod+g', () => runRef.current(), 'Draft the day from these', {
+    group: 'Review',
+    enabled: active,
+  })
   return (
     <div className="mt-3 space-y-1">
-      <Button
-        type="button"
-        disabled={draft.pending}
-        onClick={() =>
-          draft.generate({ day_key: dayKey ?? null, top3 }, () => navigate('/planner'))
-        }
-      >
+      <Button type="button" hotkey="mod+g" disabled={draft.pending} onClick={run}>
         Draft the day from these →
       </Button>
       <p className="text-xs text-muted">
@@ -202,10 +217,12 @@ function MorningPlanForm({
 function MorningPlanDone({
   day,
   dayKey,
+  active,
   onEdit,
 }: {
   day: DayReviewOut
   dayKey?: string
+  active: boolean
   onEdit: () => void
 }) {
   return (
@@ -231,7 +248,7 @@ function MorningPlanDone({
       ) : (
         <p className="mt-2 text-sm text-muted">No top 3 set.</p>
       )}
-      <DraftFromTop3 top3={day.top3} dayKey={dayKey} />
+      <DraftFromTop3 top3={day.top3} dayKey={dayKey} active={active} />
     </Card>
   )
 }

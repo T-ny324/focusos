@@ -37,9 +37,12 @@ export function relativeDay(iso: string | null | undefined, todayKey: string): s
  * Minutes field → integer minutes. Empty = 0 (minutes are optional). Accepts "45", "45m", "1h",
  * "1h30", "1:30", "1.5h". Returns null when unreadable.
  */
+export const MAX_LOG_MINUTES = 1440
+
 export function parseMinutesInput(text: string): number | null {
   if (text.trim() === '') return 0
-  return parseTargetInput(text)
+  const n = parseTargetInput(text)
+  return n !== null && n > MAX_LOG_MINUTES ? null : n
 }
 
 /** Active projects with a next action, most recently touched first, capped at `max`. */

@@ -11,7 +11,9 @@ next actions, max 5, for Today), `useProjects`, `useProjectLog`, `useCreateProje
 `nextActions`, and the `Project*` types. Project mutations invalidate all `['tracks', …]` queries and `['today']`.
 
 Hotkeys (group "Tracks"; off while a dialog is open): `p` new project · `w` log work on the selected project ·
-`e` edit the selected project. Projects are selected by click (separate from the TradingInterview panel's
-`j/k`, which is bound to its module list). Existing: `o` open site · `l` log progress · `n` add module · `j/k`.
+`e` edit the selected project · `↑/↓` move the project selection (`w` with nothing selected logs on the first
+active project). Projects are also selected by click (separate from the TradingInterview panel's
+`j/k`, which is bound to its module list). The log-work dialog lists recent entries with a `×` (confirm, then
+`DELETE …/log/{entry_id}`); minutes max 1440. Editing a project sends `""` to clear next action / blockers. Existing: `o` open site · `l` log progress · `n` add module · `j/k`.
 Dialogs: Enter submits from single-line fields, `mod+enter` from text areas; the log-work dialog stays open
 after each entry (Esc closes).

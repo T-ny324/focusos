@@ -4,7 +4,7 @@
  * - Single-key bindings are ignored while typing in inputs; modifier combos still fire.
  * - `useHotkey` registers for a component's lifetime; `registry.list()` feeds the `?` help overlay.
  */
-import { useEffect } from 'react'
+import { createContext, useContext, useEffect } from 'react'
 
 export type HotkeyHandler = (event: KeyboardEvent) => void
 
@@ -16,7 +16,17 @@ export interface HotkeyBinding {
   group?: string
   /** Fire even while typing in an input (use sparingly, e.g. Escape). */
   whileTyping?: boolean
+  /**
+   * `global` bindings (the default) are suppressed while a modal is open; `modal` bindings belong to
+   * the open dialog/overlay and always fire.
+   */
+  scope?: HotkeyScopeName
 }
+
+export type HotkeyScopeName = 'global' | 'modal'
+
+/** Dialog wraps its children in `value="modal"` so hotkeys registered inside default to modal scope. */
+export const HotkeyScope = createContext<HotkeyScopeName>('global')
 
 const SEQUENCE_TIMEOUT_MS = 900
 
@@ -64,6 +74,22 @@ export class HotkeyRegistry {
   private bindings: HotkeyBinding[] = []
   private buffer: string[] = []
   private bufferTimer: ReturnType<typeof setTimeout> | null = null
+  private depth = 0
+
+  /** Number of open modals; while > 0 only `scope: 'modal'` bindings fire. */
+  get modalDepth(): number {
+    return this.depth
+  }
+
+  pushModal(): void {
+    this.depth += 1
+    this.resetBuffer()
+  }
+
+  popModal(): void {
+    this.depth = Math.max(0, this.depth - 1)
+    this.resetBuffer()
+  }
 
   register(binding: HotkeyBinding): () => void {
     this.bindings.push(binding)
@@ -96,7 +122,9 @@ export class HotkeyRegistry {
 
     // Exact sequence match (latest binding wins so page-level overrides shell-level).
     const candidates = this.bindings.filter(
-      (b) => (typing ? b.whileTyping : true) || key.includes('+'),
+      (b) =>
+        ((typing ? b.whileTyping : true) || key.includes('+')) &&
+        (this.depth === 0 || b.scope === 'modal'),
     )
     for (let i = candidates.length - 1; i >= 0; i--) {
       const b = candidates[i]
@@ -146,13 +174,28 @@ export function useHotkey(
   combo: string,
   handler: HotkeyHandler,
   description: string,
-  options: { group?: string; whileTyping?: boolean; enabled?: boolean } = {},
+  options: {
+    group?: string
+    whileTyping?: boolean
+    enabled?: boolean
+    scope?: HotkeyScopeName
+  } = {},
 ): void {
-  const { group, whileTyping, enabled = true } = options
+  const ctxScope = useContext(HotkeyScope)
+  const { group, whileTyping, enabled = true, scope = ctxScope } = options
   useEffect(() => {
     if (!enabled) return
-    return registry.register({ combo, description, handler, group, whileTyping })
+    return registry.register({ combo, description, handler, group, whileTyping, scope })
     // handler identity intentionally not tracked: re-register only when combo/enabled change
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [combo, description, group, whileTyping, enabled])
+  }, [combo, description, group, whileTyping, enabled, scope])
+}
+
+/** Mark a modal as open for as long as `open` is true (Dialog and overlays call this). */
+export function useModalDepth(open: boolean): void {
+  useEffect(() => {
+    if (!open) return
+    registry.pushModal()
+    return () => registry.popModal()
+  }, [open])
 }

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Button, Dialog, Kbd, MathText } from '@/components/ui'
 import { useHotkey } from '@/lib/hotkeys'
 import { useDequeue, useDueReviews, useReviewItem, useReviewSummary } from './api'
@@ -22,26 +22,65 @@ export function ReviewDialog({ open, onClose }: { open: boolean; onClose: () => 
   return open ? <ReviewSession onClose={onClose} /> : null
 }
 
+const DROP_CONFIRM_MS = 2000
+
 function ReviewSession({ onClose }: { onClose: () => void }) {
   const open = true
   const due = useDueReviews(undefined, 500)
   const rate = useReviewItem()
   const dequeue = useDequeue()
-  const [handled, setHandled] = useState(0)
+  // Ids rated/dropped this session: removed from the local queue at once so the same item can never
+  // be handled twice, even while the server round-trip and refetch are still in flight.
+  const [doneIds, setDoneIds] = useState<ReadonlySet<number>>(new Set())
   const [revealedId, setRevealedId] = useState<number | null>(null)
+  const [dropArmedId, setDropArmedId] = useState<number | null>(null)
 
-  const item = due.data?.[0]
+  const queue = (due.data ?? []).filter((q) => !doneIds.has(q.id))
+  const item = queue[0]
   const itemId = item?.id
   const busy = rate.isPending || dequeue.isPending
+  const handled = doneIds.size
 
   const insight = item?.question.insight?.trim() ?? ''
   const shown =
     (itemId !== undefined && revealedId === itemId) || (item !== undefined && insight === '')
   const active = open && item !== undefined && !busy
 
+  // The "x again" confirmation expires after 2 s or when the item changes.
+  useEffect(() => {
+    if (dropArmedId === null) return
+    const t = setTimeout(() => setDropArmedId(null), DROP_CONFIRM_MS)
+    return () => clearTimeout(t)
+  }, [dropArmedId])
+
+  function markDone(id: number) {
+    setDoneIds((s) => new Set(s).add(id))
+  }
+  function unmarkDone(id: number) {
+    setDoneIds((s) => {
+      const n = new Set(s)
+      n.delete(id)
+      return n
+    })
+  }
+
   function submit(result: ReviewResult) {
     if (!item || !shown || busy) return
-    rate.mutate({ id: item.id, body: { result } }, { onSuccess: () => setHandled((n) => n + 1) })
+    const id = item.id
+    markDone(id)
+    rate.mutate({ id, body: { result } }, { onError: () => unmarkDone(id) })
+  }
+
+  function drop() {
+    if (!item || busy) return
+    if (dropArmedId !== item.id) {
+      setDropArmedId(item.id)
+      return
+    }
+    const id = item.id
+    setDropArmedId(null)
+    markDone(id)
+    dequeue.mutate(id, { onError: () => unmarkDone(id) })
   }
 
   useHotkey(
@@ -51,7 +90,7 @@ function ReviewSession({ onClose }: { onClose: () => void }) {
       setRevealedId(itemId ?? null)
     },
     'Reveal the insight',
-    { group: 'Review', enabled: active && !shown },
+    { group: 'Review', enabled: active && !shown, scope: 'modal' },
   )
   useHotkey(
     'enter',
@@ -62,27 +101,23 @@ function ReviewSession({ onClose }: { onClose: () => void }) {
       else setRevealedId(itemId ?? null)
     },
     'Rate good (reveals first if hidden)',
-    { group: 'Review', enabled: active },
+    { group: 'Review', enabled: active, scope: 'modal' },
   )
   for (const r of REVIEW_RESULTS) {
     // eslint-disable-next-line react-hooks/rules-of-hooks -- fixed-length constant list
     useHotkey(REVIEW_KEYS[r], () => submit(r), `Review: ${RESULT_LABELS[r].toLowerCase()}`, {
       group: 'Review',
       enabled: active && shown,
+      scope: 'modal',
     })
   }
-  useHotkey(
-    'x',
-    () => {
-      if (item) {
-        dequeue.mutate(item.id, { onSuccess: () => setHandled((n) => n + 1) })
-      }
-    },
-    'Remove from review queue (I know this)',
-    { group: 'Review', enabled: active },
-  )
+  useHotkey('x', drop, 'Remove from review queue (press twice)', {
+    group: 'Review',
+    enabled: active,
+    scope: 'modal',
+  })
 
-  const total = handled + (due.data?.length ?? 0)
+  const total = handled + queue.length
   const title = item ? queueProgress(handled, total) : 'Review'
 
   return (
@@ -151,15 +186,15 @@ function ReviewSession({ onClose }: { onClose: () => void }) {
               </Button>
             ))}
             <span className="flex-1" />
-            <Button
-              variant="ghost"
-              hotkey="x"
-              disabled={busy}
-              onClick={() => dequeue.mutate(item.id, { onSuccess: () => setHandled((n) => n + 1) })}
-            >
-              I know this
+            <Button variant="ghost" hotkey="x" disabled={busy} onClick={drop}>
+              {dropArmedId === item.id ? 'Press x again to confirm' : 'I know this'}
             </Button>
           </div>
+          {dropArmedId === item.id ? (
+            <p className="text-xs text-warn">
+              Press <Kbd>x</Kbd> again to drop this from the queue
+            </p>
+          ) : null}
           <p className="text-xs text-muted">
             Currently every {formatInterval(item.interval_days)} · <Kbd>enter</Kbd> = good
           </p>

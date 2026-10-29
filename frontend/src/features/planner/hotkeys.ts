@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { useHotkey, type HotkeyHandler } from '@/lib/hotkeys'
+import { useHotkey, type HotkeyHandler, type HotkeyScopeName } from '@/lib/hotkeys'
 
 export const HOTKEY_GROUP = 'Planner'
 
@@ -8,7 +8,12 @@ export function usePlannerHotkey(
   combo: string,
   handler: HotkeyHandler,
   description: string,
-  options: { enabled?: boolean; whileTyping?: boolean; group?: string } = {},
+  options: {
+    enabled?: boolean
+    whileTyping?: boolean
+    group?: string
+    scope?: HotkeyScopeName
+  } = {},
 ): void {
   const latest = useRef(handler)
   useEffect(() => {

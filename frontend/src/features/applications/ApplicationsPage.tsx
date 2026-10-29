@@ -72,13 +72,25 @@ export function ApplicationsPage() {
   useHotkey('down', () => move(1), 'Select next application', opts)
   useHotkey('up', () => move(-1), 'Select previous application', opts)
   useHotkey('e', openEdit, 'Edit selected application', opts)
-  useHotkey('enter', openEdit, 'Edit selected application', opts)
+  // Enter on a focused button/link/input must do that element's thing, not open the editor.
+  useHotkey(
+    'enter',
+    () => {
+      const el = document.activeElement as HTMLElement | null
+      const tag = el?.tagName.toUpperCase()
+      if (tag === 'BUTTON' || tag === 'A' || tag === 'INPUT' || tag === 'TEXTAREA') return
+      openEdit()
+    },
+    'Edit selected application',
+    opts,
+  )
   useHotkey(']', () => shift('next'), 'Move to next stage', opts)
   useHotkey('[', () => shift('prev'), 'Move to previous stage', opts)
   useHotkey('x', () => selected && setConfirmDelete(true), 'Delete selected application', opts)
   useHotkey('y', confirmDeleteNow, 'Confirm delete', {
     group: 'Applications',
     enabled: confirmDelete,
+    scope: 'modal',
   })
 
   function confirmDeleteNow() {
@@ -119,7 +131,7 @@ export function ApplicationsPage() {
         <Card title="Due soon">
           <ul className="flex flex-wrap gap-x-5 gap-y-1 text-sm">
             {s.due_soon.map((a) => {
-              const d = deadlineLabel(a.deadline, today)
+              const d = deadlineLabel(a.deadline, today, a.stage)
               return (
                 <li key={a.id}>
                   {a.company} · {a.role} ·{' '}
@@ -170,7 +182,7 @@ export function ApplicationsPage() {
             </thead>
             <tbody>
               {rows.map((a) => {
-                const d = deadlineLabel(a.deadline, today)
+                const d = deadlineLabel(a.deadline, today, a.stage)
                 const isSel = a.id === selectedId
                 return (
                   <tr

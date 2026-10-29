@@ -9,7 +9,7 @@ Approved plan: `~/.claude/plans/peaceful-crafting-clover.md`.
 |---|---|---|
 | M0 skeleton & contracts | **done** | app boots, empty Today, `make check` green, seed loader |
 | M1 daily-use MVP | **done** | 7 backend modules, 9 frontend features, reviewer findings fixed, `make check` green |
-| M2 learning engine | **built, in review** | SRS, projects, applications, brain gym, rule-based draft generator; migration `6a64642dae9e` |
+| M2 learning engine | **done** | SRS, projects, applications, brain gym, rule-based draft generator; reviewer findings fixed; migration `6a64642dae9e` |
 | M3 self-knowledge | — | profile analytics, weekly review, export |
 | M4 agents | — | planner/review/profiler/curriculum agents, Anthropic backend |
 
@@ -71,15 +71,19 @@ settings, agents — M1; applications, braingym — M2 (practice review dialog a
 ### Keyboard map (M1 + M2)
 Global: `s` start next block · `k` skip next block · `d` log distraction · `q` quick-log question ·
 `h 1..9` toggle habit · `g t/f/h/q/k/p/r/a/b/m/g/,` navigate · `?` shortcuts · `esc` close.
+**Global and page keys are suppressed while any Dialog or the `?` overlay is open** (modal hotkey scope).
 Focus page: `space` pause/resume · `f` finish (digits rate, `s/p/a` outcome) · `e` edit intention.
-Planner page: `n` add block · `mod+s` save · `←/→` day · `t` today · `c` copy plan from previous day;
-skip dialog `t/a/u/i/o` reasons.
-Review: digits rate · `mod+enter` submit. Practice form: `alt+s/f/h` outcome, Enter submits.
-Practice review mode (M2): `r` open · `space` reveal · `1–4` rate · `x` dequeue.
-Tracks (M2): `p` new project · `w` log work · `e` edit project.
-Applications (M2): `n` new · `↑/↓` select · `e`/Enter edit · `]`/`[` stage · `x` delete.
-Brain gym (M2): `space` hold-to-time · `2` +2 · `x` DNF · `n` scramble · `backspace` delete last · `a` algorithm · `c` chess log.
-Tracks: `o` open TradingInterview · `l` log progress · `n` add module · `j/k` select. Agents: `a/r` accept/reject.
+Planner page: `n` add block · `mod+s` save · `mod+g` generate draft · `r` review (when the next block is a
+review block) · `←/→` day · `t` today · `c` copy plan from previous day; skip dialog `t/a/u/i/o` reasons.
+Review: digits rate · `mod+enter` submit · `mod+g` draft the day from the saved top 3.
+Practice form: `alt+s/f/h` outcome, Enter submits.
+Practice review mode (M2): `r` open · `space` reveal · `1–4` rate · `x x` (twice within 2 s) dequeue.
+Tracks: `o` open TradingInterview · `l` log progress · `n` add module · `j/k` select module ·
+`p` new project · `↑/↓` select project · `w` log work (first active project when none selected) · `e` edit project.
+Applications (M2): `n` new · `↑/↓` select · `e`/Enter edit (Enter only when no control has focus) ·
+`]`/`[` stage · `x` delete (`y` confirms).
+Brain gym (M2): `space` hold-to-time · `2` +2 · `x` DNF · `n` scramble · `backspace` delete last · `a` algorithm ·
+`c` chess log. Agents: `a/r` accept/reject.
 
 ### Module boundaries (enforced by `scripts/check_module_boundaries.py`, part of `make check`)
 - A module imports only `backend.core.*` and other modules' `service` / `schemas`. Never `models`, `router`.
@@ -174,12 +178,26 @@ another module; they list such needs under "Needs from integration".
   maths); `MathText` is the only renderer. Used for practice insights first; reuse it for lessons/notes.
 - 2026-10-27 **Test fixtures that fake time must also patch the router's `today_key`**: the sessions tests broke the
   day after they were written because only the service clock was faked (planner already did both).
-- 2026-10-29 **M2 decisions.** SRS is standard SM-2 (ease floor 1.3, again resets interval and counts a lapse);
-  `Question.review_item_id` stays a plain int column to avoid a circular FK between `questions` and `review_items`.
-  Project log minutes count toward the track's weekly minutes (`GET /api/tracks/progress`). An application counts as
-  "sent" when stage >= applied, and `applied_day` is stamped once (first transition) and never rewritten. Cube averages
-  follow WCA rules (drop single best and worst, a DNF counts as the worst; two or more DNFs in the window make the average null; fewer solves than the window gives null). Draft generator
-  (`POST /api/planner/generate`) order: review blocks, MVD focus blocks, applications admin block, Tier 1, Tier 2,
-  Tier 3 last; 201 for a new plan, 409 if a plan exists, `replace: true` regenerates (200) but never when the day
-  is already in progress. `applications_per_day` pref (seed 1, Settings > Minimum viable day) is the quota the
-  generator compares against applications sent that day. One migration for M2: `6a64642dae9e`.
+- 2026-10-29 **M2 decisions.** SRS is standard SM-2: ease unchanged on `again` (interval → 1, lapse += 1), the usual
+  formula on hard/good/easy, floor 1.3, stored to 2 dp; `Question.review_item_id` stays a plain int column to avoid a
+  circular FK between `questions` and `review_items`. Project log minutes count toward the track's weekly minutes
+  (`GET /api/tracks/progress`); log entries can be deleted (`DELETE /projects/{id}/log/{entry_id}`), minutes ≤ 1440.
+  An application counts as "sent" when stage ≥ applied; `applied_day` is stamped once (or backfilled via
+  `ApplicationCreate.applied_day`) and never rewritten. Cube averages follow WCA rules: below 100 solves drop one best
+  and one worst with at most one DNF; at 100+ trim 5 % per side with that many DNFs allowed; fewer solves than the
+  window → null. Penalties are edited with `PATCH /solves/{id}`.
+- 2026-10-29 **Draft generator** (`POST /api/planner/generate` → `GenerateResult {plan, unplaced_top3, dropped_minutes}`):
+  fixed blocks (reviews, MVD questions, applications admin, protected Tier 3) are charged against the budget in that
+  order and dropped when they do not fit (`dropped_minutes` says how much); then deficit-weighted allocation
+  (tier weight × track weight × deficit ratio, per-day cap = deficit / days left); order review → Tier 1 →
+  admin → Tier 2 → Tier 3; breaks as gaps, 45-min lunch gap after 13:00. "Done this week" = focus sessions +
+  curriculum/project logs + brain-gym logs (a session that is also logged as project work counts twice: log one or
+  the other). Only *unsent* applications with a deadline within 7 days of the plan day trigger the admin block.
+  top3 entries are matched to a track by key/name substring and used verbatim as the action; unmatched entries are
+  never pinned to a track — they come back in `unplaced_top3` (the M4 PlannerAgent is the judgement layer).
+  Today's draft starts at max(window start, now rounded up to 5 min). 201 new / 409 if a plan exists (message says
+  "manual plan" or "rule-generated draft") / `replace: true` → 200, never when a block has left `planned`.
+  `applications_per_day` pref (seed 1, Settings > Minimum viable day) is the daily quota. Migration `6a64642dae9e`.
+- 2026-10-29 **Hotkeys are scoped**: `Dialog` (and the `?` overlay) push a modal depth on the registry and provide a
+  `modal` hotkey scope to their children; while any modal is open, global/page bindings are ignored, so `s`/`k`/`d`/`q`
+  cannot fire under a review or edit dialog. Review-dialog `x` needs a second press within 2 s.

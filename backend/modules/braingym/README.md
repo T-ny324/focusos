@@ -54,7 +54,7 @@ Leaf module: imports only `backend.core.*`. Status: **M2 implemented**.
 - `solve_stats(event)`: `count`; `best_ms` = min effective (non-DNF); `mean_ms` = rounded mean of non-DNF
   effective times (None if none). `ao5/ao12/ao100` = `average_of` the N most recent solves (None when
   fewer than N). `best_ao5/best_ao12` = minimum over every rolling window of N consecutive solves in
-  chronological order (None if fewer than N or every window is DNF). `today_count` = solves whose
+  chronological order (None if fewer than N or every window is DNF). `today_count`, `dnf_count` (DNF solves in the whole history) = solves whose
   `day_key == today_key()`. Empty event → count 0 and everything else None.
 
 **Algorithms**

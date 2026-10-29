@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Button, Card, Dialog, Kbd, useToast } from '@/components/ui'
+import { ReviewDialog } from '@/features/practice'
 import { usePrefs, useHealth } from '@/features/settings'
 import { useTracks } from '@/features/tracks'
 import { formatDayKey, todayKey } from '@/lib/time'
@@ -7,7 +8,7 @@ import { useCompletionStats, useCopyPlan, useDeletePlan, useMvdStatus, usePlan }
 import { usePlannerHotkey } from './hotkeys'
 import { useDraftFlow } from './useDraftFlow'
 import { PlanEditor } from './PlanEditor'
-import { shiftDayKey } from './plan'
+import { firstPlanned, shiftDayKey } from './plan'
 import type { CompletionStats, MvdStatus } from './types'
 
 function fmt(n: number): string {
@@ -114,6 +115,15 @@ export function PlannerPage() {
   const generateDraft = () => draft.generate({ day_key: dayKey }, () => setGeneration((g) => g + 1))
   // `shift+g` is not expressible in the registry (shift is dropped for printable keys), so mod+g.
   usePlannerHotkey('mod+g', generateDraft, 'Generate a draft plan for this day')
+  const [reviewing, setReviewing] = useState(false)
+  const nextBlock = plan.data ? firstPlanned(plan.data.blocks) : undefined
+  usePlannerHotkey(
+    'r',
+    () => {
+      if (nextBlock?.kind === 'review') setReviewing(true)
+    },
+    'Review due questions (when the next block is a review block)',
+  )
   const remove = useDeletePlan()
   const [confirmDelete, setConfirmDelete] = useState(false)
   const deletePlan = () =>
@@ -189,6 +199,7 @@ export function PlannerPage() {
         </div>
       </header>
       {draft.dialog}
+      <ReviewDialog open={reviewing} onClose={() => setReviewing(false)} />
       <Dialog
         open={confirmDelete}
         onClose={() => setConfirmDelete(false)}

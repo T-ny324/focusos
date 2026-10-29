@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   deadlineLabel,
+  isSentStage,
   emptyForm,
   formFrom,
   nextStage,
@@ -51,9 +52,30 @@ describe('deadlineLabel', () => {
     const late = deadlineLabel('2026-10-26', '2026-10-28')
     expect(late).toEqual({ text: '2 d overdue', overdue: true, soon: false })
   })
+  it('shows sent stages as closed, never overdue', () => {
+    for (const stage of ['applied', 'online_test', 'interview', 'final', 'offer'] as const) {
+      expect(deadlineLabel('2026-10-26', '2026-10-28', stage)).toEqual({
+        text: 'closed 26 Oct',
+        overdue: false,
+        soon: false,
+      })
+    }
+    expect(deadlineLabel('2026-11-05', '2026-10-28', 'applied').text).toBe('closed 5 Nov')
+    expect(deadlineLabel('2026-10-26', '2026-10-28', 'to_apply').overdue).toBe(true)
+    expect(deadlineLabel(null, '2026-10-28', 'applied').text).toBe('—')
+  })
   it('handles none and month boundaries', () => {
     expect(deadlineLabel(null, '2026-10-28').text).toBe('—')
     expect(deadlineLabel('2026-11-02', '2026-10-30').text).toBe('in 3 d')
+  })
+})
+
+describe('isSentStage', () => {
+  it('is true from applied onwards', () => {
+    expect(isSentStage('applied')).toBe(true)
+    expect(isSentStage('offer')).toBe(true)
+    expect(isSentStage('to_apply')).toBe(false)
+    expect(isSentStage('rejected')).toBe(false)
   })
 })
 

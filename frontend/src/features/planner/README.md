@@ -10,5 +10,10 @@ Owned by the frontend-feature-builder for the `planner` feature. Mirror the back
   exported from `index.ts`, as is the `GenerateRequest` type.
 - Planner page: **Generate draft** button, hotkey `mod+g` ("Generate a draft plan for this day"). `shift+g`
   is not expressible in the registry (shift is dropped for printable keys; bare `g` starts `g <key>` nav).
-- Block rows show a muted kind tag when not `focus`; `review` blocks show "N items" (`review_item_ids`).
-- Pure helpers in `plan.ts`: `isReplaceableConflict`, `draftSummary`, `reviewItemsLabel`.
+- Block rows show a muted kind tag when not `focus`; `review` blocks in `PlanBlockList` show the live due count
+  (`useReviewSummary().due_today`) and a **Review** button opening `ReviewDialog`. Planner page `r` opens the
+  same dialog when the next planned block is a review block.
+- `generate` returns `GenerateResult` (`plan`, `unplaced_top3`, `dropped_minutes`); the toast reads
+  "Draft: N blocks, M min · couldn't place: X; Y · N min dropped (over budget)". The 409 confirm title is
+  "Replace your manual plan?" when the server message says manual, else "Replace the current draft?".
+- Pure helpers in `plan.ts`: `isReplaceableConflict`, `draftSummary`, `replaceDialogTitle`, `replaceDialogBody`, `reviewDueLabel`, `reviewItemsLabel`.

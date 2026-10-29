@@ -104,7 +104,7 @@ export function TodayPage() {
           extra={
             practice.data && practice.data.due_reviews > 0 ? (
               <Link to="/practice" className="text-xs text-accent hover:underline">
-                Review on Practice · r
+                Review on Practice · g q, then r
               </Link>
             ) : null
           }

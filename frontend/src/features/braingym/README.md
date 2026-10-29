@@ -22,11 +22,14 @@ All are disabled while a dialog is open. Chess dialog: `1/2/3` kind, `w/l/d` res
 
 ## Endpoints
 
-`POST/GET /braingym/solves`, `GET /solves/stats`, `DELETE /solves/{id}`; `GET/POST /algorithms`,
+`POST/GET /braingym/solves`, `GET /solves/stats`, `PATCH|DELETE /solves/{id}`; `GET/POST /algorithms`,
 `PUT/DELETE /algorithms/{id}`; `POST/GET /chess`, `GET /chess/summary`, `DELETE /chess/{id}`.
 
 ## Notes
 
-- Solves have no PUT: `2` / `x` POST a copy with the new penalty, then DELETE the original (new id, new
-  `solved_at`). Pressing the same key again clears the penalty.
+- `2` / `x` call `PATCH /braingym/solves/{id}` (`useSetPenalty`) on the solve returned by the last successful
+  log (kept in state, so a pending refetch cannot misdirect it; falls back to the newest listed solve).
+  Pressing the same key again clears the penalty.
+- The stat row shows `mean · N solves, M DNF` (`dnf_count` is optional on `SolveStats` until the backend sends
+  it). Window blur while holding space resets the timer to idle.
 - Timing uses `performance.now()` in the browser; the time is sent as `time_ms` on stop.

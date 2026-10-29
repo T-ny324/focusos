@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { useHotkey } from '@/lib/hotkeys'
+import { HotkeyScope, useHotkey, useModalDepth } from '@/lib/hotkeys'
 import { Kbd } from './Kbd'
 
 /** Modal dialog. Esc closes (even while typing). Keep dialogs keyboard-first: autoFocus the first field. */
@@ -18,7 +18,13 @@ export function Dialog({
   footer?: ReactNode
   width?: string
 }) {
-  useHotkey('esc', onClose, 'Close dialog', { group: 'Dialog', whileTyping: true, enabled: open })
+  useModalDepth(open)
+  useHotkey('esc', onClose, 'Close dialog', {
+    group: 'Dialog',
+    whileTyping: true,
+    enabled: open,
+    scope: 'modal',
+  })
   if (!open) return null
   return (
     <div
@@ -35,8 +41,10 @@ export function Dialog({
           <h2 className="text-sm font-semibold">{title}</h2>
           <Kbd>esc</Kbd>
         </header>
-        <div className="space-y-3">{children}</div>
-        {footer ? <footer className="mt-5 flex justify-end gap-2">{footer}</footer> : null}
+        <HotkeyScope.Provider value="modal">
+          <div className="space-y-3">{children}</div>
+          {footer ? <footer className="mt-5 flex justify-end gap-2">{footer}</footer> : null}
+        </HotkeyScope.Provider>
       </div>
     </div>
   )

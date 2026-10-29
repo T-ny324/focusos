@@ -36,6 +36,8 @@ export interface SolveStats {
   today_count: number
   best_ao5_ms: number | null
   best_ao12_ms: number | null
+  /** Solves with a DNF penalty (optional until the backend sends it). */
+  dnf_count: number
 }
 
 export interface AlgorithmCreate {

@@ -120,3 +120,12 @@ export interface GenerateRequest {
   top3?: string[]
   replace?: boolean
 }
+
+/** POST /planner/generate result (201 new / 200 replaced). */
+export interface GenerateResult {
+  plan: PlanOut
+  /** Top-3 items the generator couldn't fit (max 3). */
+  unplaced_top3: string[]
+  /** Minutes of planned work dropped to stay inside the budget. */
+  dropped_minutes: number
+}

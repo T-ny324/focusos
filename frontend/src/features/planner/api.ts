@@ -6,6 +6,7 @@ import { api, ApiError, qs } from '@/lib/api'
 import type {
   BlockOut,
   GenerateRequest,
+  GenerateResult,
   CompletionStats,
   MvdStatus,
   NextBlock,
@@ -140,7 +141,7 @@ export function useSmallestAction() {
  * see `useDraftFlow`. */
 export function useGenerateDraft() {
   return usePlannerMutation(
-    (body: GenerateRequest) => api.post<PlanOut>('/planner/generate', body),
+    (body: GenerateRequest) => api.post<GenerateResult>('/planner/generate', body),
     'Could not generate a draft',
     { quietStatus: 409 },
   )

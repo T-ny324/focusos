@@ -2,9 +2,10 @@ import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Button, useToast } from '@/components/ui'
 import { useCurrentSession } from '@/features/focus'
+import { ReviewDialog, useReviewSummary } from '@/features/practice'
 import { TrackBadge, useTracks } from '@/features/tracks'
 import { useStartBlock, usePlan } from './api'
-import { hhmm, reviewItemsLabel } from './plan'
+import { hhmm, reviewDueLabel } from './plan'
 import { SkipDialog } from './SkipDialog'
 import { StatusPill } from './StatusPill'
 import type { BlockOut } from './types'
@@ -25,6 +26,9 @@ export function PlanBlockList({ dayKey, compact = false }: { dayKey?: string; co
   const navigate = useNavigate()
   const { toast } = useToast()
   const [skipping, setSkipping] = useState<BlockOut | null>(null)
+  const [reviewing, setReviewing] = useState(false)
+  const summary = useReviewSummary()
+  const dueLabel = reviewDueLabel(summary.data?.due_today)
 
   if (plan.isLoading) return <p className="text-sm text-muted">Loading the plan…</p>
   if (plan.isError) return <p className="text-sm text-bad">Could not load the plan.</p>
@@ -71,10 +75,8 @@ export function PlanBlockList({ dayKey, compact = false }: { dayKey?: string; co
                   </span>
                 ) : null}
                 <span className="min-w-0 truncate text-sm">{b.action}</span>
-                {reviewItemsLabel(b.kind, b.review_item_ids) ? (
-                  <span className="shrink-0 text-xs text-muted">
-                    {reviewItemsLabel(b.kind, b.review_item_ids)}
-                  </span>
+                {b.kind === 'review' && dueLabel ? (
+                  <span className="shrink-0 text-xs text-muted">{dueLabel}</span>
                 ) : null}
               </div>
               {!compact ? (
@@ -88,7 +90,7 @@ export function PlanBlockList({ dayKey, compact = false }: { dayKey?: string; co
               {minutesLabel(b)}
             </span>
             <StatusPill status={b.status} skipReason={b.skip_reason} className="shrink-0" />
-            <span className="flex w-28 shrink-0 justify-end gap-1.5">
+            <span className="flex w-40 shrink-0 justify-end gap-1.5">
               {b.status === 'planned' ? (
                 <>
                   <Button
@@ -100,6 +102,15 @@ export function PlanBlockList({ dayKey, compact = false }: { dayKey?: string; co
                   >
                     Start
                   </Button>
+                  {b.kind === 'review' ? (
+                    <Button
+                      variant="ghost"
+                      className="px-2 py-0.5 text-xs"
+                      onClick={() => setReviewing(true)}
+                    >
+                      Review
+                    </Button>
+                  ) : null}
                   <Button
                     variant="ghost"
                     className="px-2 py-0.5 text-xs"
@@ -113,6 +124,7 @@ export function PlanBlockList({ dayKey, compact = false }: { dayKey?: string; co
           </li>
         ))}
       </ul>
+      <ReviewDialog open={reviewing} onClose={() => setReviewing(false)} />
       <SkipDialog block={skipping} open={skipping !== null} onClose={() => setSkipping(null)} />
     </>
   )

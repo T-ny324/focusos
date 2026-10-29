@@ -1,18 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
 import { Kbd, useToast } from '@/components/ui'
 import { useHotkey } from '@/lib/hotkeys'
 import {
   DEFAULT_EVENT,
-  braingymKeys,
-  postSolve,
-  removeSolve,
   useDeleteSolve,
   useLogSolve,
+  useSetPenalty,
   useSolveStats,
   useSolves,
 } from './api'
-import { formatMs, formatSolve, formatStat, penaltyLabel } from './format'
+import { formatMs, formatSolve, formatStat, meanSummary, penaltyLabel } from './format'
 import { generateScramble } from './scramble'
 import { elapsedAt, initialTimer, reduceTimer, type TimerAction, type TimerState } from './timer'
 import type { CubePenalty, SolveOut } from './types'
@@ -30,11 +27,14 @@ const PHASE_COLOR: Record<TimerState['phase'], string> = {
 /** Speedcube timer. `active` is false while a dialog is open so space and friends are not stolen. */
 export function CubeTimer({ active }: { active: boolean }) {
   const { toast } = useToast()
-  const qc = useQueryClient()
   const solves = useSolves(DEFAULT_EVENT, 12)
   const stats = useSolveStats(DEFAULT_EVENT)
   const logSolve = useLogSolve()
   const deleteSolve = useDeleteSolve()
+  const setPenaltyMutation = useSetPenalty()
+  // The solve returned by the last successful log (or penalty change). 2 / x act on THIS, never on
+  // solves[0], which can be stale while the post-log refetch is still in flight.
+  const [lastLogged, setLastLogged] = useState<SolveOut | null>(null)
 
   const [timer, setTimer] = useState<TimerState>(initialTimer)
   const timerRef = useRef<TimerState>(initialTimer)
@@ -44,7 +44,6 @@ export function CubeTimer({ active }: { active: boolean }) {
   useEffect(() => {
     scrambleRef.current = scramble
   }, [scramble])
-  const [busy, setBusy] = useState(false)
 
   const send = useCallback((action: TimerAction): { prev: TimerState; next: TimerState } => {
     const prev = timerRef.current
@@ -54,7 +53,7 @@ export function CubeTimer({ active }: { active: boolean }) {
     return { prev, next }
   }, [])
 
-  const last: SolveOut | undefined = solves.data?.[0]
+  const last: SolveOut | undefined = lastLogged ?? solves.data?.[0]
 
   // Clock tick: drives the hold → ready transition and the live display.
   const ticking = timer.phase === 'holding' || timer.phase === 'ready' || timer.phase === 'running'
@@ -72,12 +71,15 @@ export function CubeTimer({ active }: { active: boolean }) {
     (at: number) => {
       const { prev, next } = send({ type: 'keydown', at })
       if (prev.phase === 'running' && next.phase === 'stopped') {
-        logSolve.mutate({
-          time_ms: Math.round(next.elapsedMs),
-          penalty: 'none',
-          scramble: scrambleRef.current,
-          event: DEFAULT_EVENT,
-        })
+        logSolve.mutate(
+          {
+            time_ms: Math.round(next.elapsedMs),
+            penalty: 'none',
+            scramble: scrambleRef.current,
+            event: DEFAULT_EVENT,
+          },
+          { onSuccess: (solve) => setLastLogged(solve) },
+        )
         setScramble(generateScramble())
       }
     },
@@ -103,11 +105,18 @@ export function CubeTimer({ active }: { active: boolean }) {
         send({ type: 'keyup', at: performance.now() })
       }
     }
+    // The keyup never arrives if the window loses focus mid-hold: go back to idle.
+    const onBlur = () => {
+      const phase = timerRef.current.phase
+      if (phase === 'holding' || phase === 'ready') send({ type: 'reset' })
+    }
     window.addEventListener('keydown', onKeyDown, true)
     window.addEventListener('keyup', onKeyUp)
+    window.addEventListener('blur', onBlur)
     return () => {
       window.removeEventListener('keydown', onKeyDown, true)
       window.removeEventListener('keyup', onKeyUp)
+      window.removeEventListener('blur', onBlur)
     }
   }, [active, send, stopAndLog])
 
@@ -130,44 +139,37 @@ export function CubeTimer({ active }: { active: boolean }) {
     { group: GROUP, whileTyping: false, enabled: active },
   )
 
-  /** Solves have no PUT: re-post the last solve with the new penalty, then delete the original. */
-  async function setPenalty(target: CubePenalty) {
-    if (!last || busy || !settled) return
+  /** Toggle a penalty on the last logged solve via PATCH (same penalty again clears it). */
+  function setPenalty(target: CubePenalty) {
+    if (!last || setPenaltyMutation.isPending || !settled) return
     const penalty: CubePenalty = last.penalty === target ? 'none' : target
-    setBusy(true)
-    try {
-      await postSolve({
-        time_ms: last.time_ms,
-        penalty,
-        scramble: last.scramble,
-        event: last.event,
-        notes: last.notes,
-      })
-      await removeSolve(last.id)
-      toast(
-        penalty === 'none' ? 'Penalty removed' : penalty === 'dnf' ? 'Marked DNF' : 'Marked +2',
-        'ok',
-      )
-    } catch (err) {
-      toast(err instanceof Error ? err.message : 'Could not change the penalty', 'error')
-    } finally {
-      setBusy(false)
-      void qc.invalidateQueries({ queryKey: braingymKeys.all })
-      void qc.invalidateQueries({ queryKey: ['today'] })
-    }
+    setPenaltyMutation.mutate(
+      { id: last.id, penalty },
+      {
+        onSuccess: (solve) => {
+          setLastLogged(solve)
+          toast(
+            penalty === 'none' ? 'Penalty removed' : penalty === 'dnf' ? 'Marked DNF' : 'Marked +2',
+            'ok',
+          )
+        },
+      },
+    )
   }
 
   function confirmDelete(solve: SolveOut) {
     if (!window.confirm(`Delete the solve ${formatSolve(solve.time_ms, solve.penalty)}?`)) return
-    deleteSolve.mutate(solve.id)
+    deleteSolve.mutate(solve.id, {
+      onSuccess: () => setLastLogged((l) => (l?.id === solve.id ? null : l)),
+    })
   }
 
   const idleKeys = active && settled
-  useHotkey('2', () => void setPenalty('+2'), 'Cube: toggle +2 on the last solve', {
+  useHotkey('2', () => setPenalty('+2'), 'Cube: toggle +2 on the last solve', {
     group: GROUP,
     enabled: idleKeys,
   })
-  useHotkey('x', () => void setPenalty('dnf'), 'Cube: toggle DNF on the last solve', {
+  useHotkey('x', () => setPenalty('dnf'), 'Cube: toggle DNF on the last solve', {
     group: GROUP,
     enabled: idleKeys,
   })
@@ -205,7 +207,6 @@ export function CubeTimer({ active }: { active: boolean }) {
     ['ao12', formatStat(s?.ao12_ms ?? null)],
     ['ao100', formatStat(s?.ao100_ms ?? null)],
     ['best', formatStat(s?.best_ms ?? null)],
-    ['mean', formatStat(s?.mean_ms ?? null)],
     ['today', s ? String(s.today_count) : '—'],
   ]
 
@@ -238,7 +239,11 @@ export function CubeTimer({ active }: { active: boolean }) {
         </div>
       </div>
 
-      <dl className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+      <p className="text-center font-mono text-xs text-muted" aria-label="Mean and solve count">
+        {meanSummary(s?.mean_ms ?? null, s?.count, s?.dnf_count)}
+      </p>
+
+      <dl className="grid grid-cols-3 gap-2 sm:grid-cols-5">
         {statCells.map(([label, value]) => (
           <div key={label} className="rounded-md bg-panel-2 px-2 py-1.5 text-center">
             <dt className="text-[11px] uppercase tracking-wider text-muted">{label}</dt>
@@ -274,9 +279,7 @@ export function CubeTimer({ active }: { active: boolean }) {
             ))}
           </ul>
         )}
-        <p className="mt-2 text-xs text-muted">
-          +2 / DNF re-save the last solve (the API has no edit): a new row replaces the old one.
-        </p>
+        <p className="mt-2 text-xs text-muted">+2 / DNF toggle on the last solve you logged.</p>
       </div>
     </div>
   )

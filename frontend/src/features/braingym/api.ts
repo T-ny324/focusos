@@ -8,6 +8,7 @@ import type {
   ChessEntryCreate,
   ChessEntryOut,
   ChessSummary,
+  CubePenalty,
   SolveCreate,
   SolveOut,
   SolveStats,
@@ -89,6 +90,18 @@ export function useLogSolve() {
     mutationFn: (body: SolveCreate) => postSolve(body),
     onSuccess: () => invalidateAfterChange(qc),
     onError: (err) => toastError(err, 'Could not save the solve'),
+  })
+}
+
+/** PATCH /braingym/solves/{id}: change the penalty of an existing solve in place. */
+export function useSetPenalty() {
+  const qc = useQueryClient()
+  const { toastError } = useToast()
+  return useMutation({
+    mutationFn: ({ id, penalty }: { id: number; penalty: CubePenalty }) =>
+      api.patch<SolveOut>(`/braingym/solves/${id}`, { penalty }),
+    onSuccess: () => invalidateAfterChange(qc),
+    onError: (err) => toastError(err, 'Could not change the penalty'),
   })
 }
 

@@ -25,6 +25,8 @@ export interface ApplicationCreate {
   /** 1 = top target .. 3 */
   priority?: number
   notes?: string | null
+  /** "YYYY-MM-DD": backfill for applications created directly in a sent stage. */
+  applied_day?: string | null
 }
 
 /** null/omitted = unchanged; "" clears next_action, deadline, url and notes. */

@@ -235,18 +235,45 @@ export function firstPlanned(blocks: BlockOut[]): BlockOut | undefined {
  * progress" (not). Tell them apart by the server's message; anything unclear is treated as not
  * replaceable so we never offer to overwrite a day that has started. */
 export function isReplaceableConflict(message: string): boolean {
-  // Backend wording: "a plan for <day> already exists; pass replace=true to regenerate it"
-  // versus "the plan for <day> is in progress; edit it instead".
+  // Backend wording: "a manual plan for <day> already exists; pass replace=true to regenerate it",
+  // "a rule-generated draft for <day> already exists; …" versus "the plan for <day> is in progress;
+  // edit it instead".
   return /replace=true|already exists/i.test(message) && !/in progress/i.test(message)
 }
 
-/** "Draft: 5 blocks, 150 min" */
-export function draftSummary(blocks: number, minutes: number): string {
-  return `Draft: ${blocks} block${blocks === 1 ? '' : 's'}, ${minutes} min`
+/** "Draft: 5 blocks, 150 min · couldn't place: A; B · 20 min dropped (over budget)" */
+export function draftSummary(
+  blocks: number,
+  minutes: number,
+  unplaced: readonly string[] = [],
+  droppedMinutes = 0,
+): string {
+  let out = `Draft: ${blocks} block${blocks === 1 ? '' : 's'}, ${minutes} min`
+  if (unplaced.length > 0) out += ` · couldn't place: ${unplaced.join('; ')}`
+  if (droppedMinutes > 0) out += ` · ${droppedMinutes} min dropped (over budget)`
+  return out
+}
+
+/** Confirm-dialog title for a replaceable 409: a manual plan is more precious than a rule draft. */
+export function replaceDialogTitle(message: string): string {
+  return /manual/i.test(message) ? 'Replace your manual plan?' : 'Replace the current draft?'
+}
+
+/** Body text for the same dialog: say what will be lost. */
+export function replaceDialogBody(message: string): string {
+  return /manual/i.test(message)
+    ? 'Your hand-written blocks for this day are overwritten by a new rule-based draft. This cannot be undone.'
+    : 'The existing draft for this day is overwritten by a new rule-based one. Manual edits to the draft are lost.'
 }
 
 /** "3 items" / "1 item" for review blocks; null for the others. */
 export function reviewItemsLabel(kind: string, ids: readonly number[]): string | null {
   if (kind !== 'review') return null
   return `${ids.length} item${ids.length === 1 ? '' : 's'}`
+}
+
+/** Live count shown on a review block: "4 due now" / "none due". */
+export function reviewDueLabel(due: number | undefined): string | null {
+  if (due === undefined) return null
+  return due === 0 ? 'none due' : `${due} due now`
 }

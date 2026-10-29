@@ -51,17 +51,34 @@ export function ProjectsSection({ tracks }: { tracks: Track[] }) {
   const logging = list.find((p) => p.id === logId) ?? null
   const selected = list.find((p) => p.id === selectedId) ?? null
   const anyOpen = addOpen || editId !== null || logId !== null
-  const latest = useLatest({ selected })
+
+  // Visual order: tier groups, then orphans (same order the rows are rendered in).
+  const ordered = [
+    ...groups.flatMap((g) => g.tracks.flatMap((t) => byTrack.get(t.key) ?? [])),
+    ...orphans,
+  ]
+  const latest = useLatest({ selected, ordered })
 
   const opts = { group: GROUP, enabled: !anyOpen }
+  const move = (delta: 1 | -1) => {
+    const { ordered: o, selected: s } = latest.current
+    if (o.length === 0) return
+    const i = s ? o.findIndex((p) => p.id === s.id) : -1
+    const next =
+      i < 0 ? (delta === 1 ? 0 : o.length - 1) : Math.min(Math.max(i + delta, 0), o.length - 1)
+    setSelectedId(o[next].id)
+  }
+  useHotkey('down', () => move(1), 'Select next project', opts)
+  useHotkey('up', () => move(-1), 'Select previous project', opts)
   useHotkey('p', () => setAddOpen(true), 'New project', opts)
   useHotkey(
     'w',
     () => {
-      const s = latest.current.selected
-      if (s && s.status !== 'done') setLogId(s.id)
+      const { selected: s, ordered: o } = latest.current
+      const target = s ?? o.find((p) => p.status === 'active')
+      if (target && target.status !== 'done') setLogId(target.id)
     },
-    'Log work on selected project',
+    'Log work on selected (or first active) project',
     opts,
   )
   useHotkey(
