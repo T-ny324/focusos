@@ -1,11 +1,14 @@
 import { useState } from 'react'
 import { Card, Kbd } from '@/components/ui'
+import { useHotkey } from '@/lib/hotkeys'
 import { formatDayKey, todayKey } from '@/lib/time'
 import { usePracticeToday, useQuestions } from './api'
 import { KIND_LABELS, KINDS, TOPIC_WINDOW_WEEKS, TREND_WEEKS } from './labels'
 import { QuestionsTable } from './QuestionsTable'
 import { QuickLogDialog } from './QuickLogDialog'
 import { QuickLogForm } from './QuickLogForm'
+import { ReviewDialog } from './ReviewDialog'
+import { ReviewQueueCard } from './ReviewQueueCard'
 import { TrendChart } from './TrendChart'
 import type { QuestionOut } from './types'
 import { WeakTopics } from './WeakTopics'
@@ -17,6 +20,11 @@ export function PracticePage() {
   const dayKey = today.data?.day_key ?? todayKey()
   const questions = useQuestions({ start: dayKey, end: dayKey })
   const [editing, setEditing] = useState<QuestionOut | null>(null)
+  const [reviewing, setReviewing] = useState(false)
+  useHotkey('r', () => setReviewing(true), 'Review due questions', {
+    group: 'Practice',
+    enabled: !reviewing,
+  })
 
   const counts = today.data
 
@@ -47,6 +55,8 @@ export function PracticePage() {
         ) : null}
       </header>
 
+      <ReviewQueueCard onReview={() => setReviewing(true)} />
+
       <Card title="Log a question">
         <QuickLogForm />
       </Card>
@@ -68,6 +78,7 @@ export function PracticePage() {
         </Card>
       </div>
 
+      <ReviewDialog open={reviewing} onClose={() => setReviewing(false)} />
       <QuickLogDialog
         open={editing !== null}
         onClose={() => setEditing(null)}

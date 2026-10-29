@@ -4,7 +4,13 @@ Question log for probability / brainteasers / LeetCode against `backend/modules/
 (`types.ts` mirrors its `schemas.py`). Friction budget: log a question in < 20 s, keyboard only.
 
 Public exports (`index.ts`): `PracticePage`, `QuickLogForm({ onLogged?, autoFocus?, editing? })`,
-`QuickLogDialog({ open, onClose, editing? })`, `QuickLogHotkey` (global `q`), `usePracticeToday(dayKey?)`.
+`QuickLogDialog({ open, onClose, editing? })`, `QuickLogHotkey` (global `q`), `usePracticeToday(dayKey?)`,
+`ReviewDialog({ open, onClose })`, `useReviewSummary()`, `useDueReviews(dayKey?, limit?)` and the review types.
+
+Review mode (M2, `ReviewDialog` + `ReviewQueueCard`, logic in `reviews.ts`): `r` opens it from the Practice
+page; in the dialog `space` reveals the insight (automatic if none), `1–4` rate again/hard/good/easy,
+`enter` rates good (reveals first when hidden), `x` removes the item ("I know this"), `esc` closes.
+Questions table: ↻ marks queued rows, the ↻ button enqueues.
 
 Hotkeys (group "Practice"): `q` opens the quick-log dialog; `alt+s` / `alt+f` / `alt+h` set the
 outcome while in the form (matched by key code too, so they work on a Mac). Enter in any
@@ -15,4 +21,5 @@ monospace, both in the day's table and as a live preview under the textarea. Syn
 `lib/richtext.ts` (tested); rendering in `components/ui/MathText.tsx`.
 
 Pure logic with tests: `topics.ts` (tag normalisation, mirrors `topics.py`), `stats.ts`
-(ISO weeks, trend pivot, minutes parsing, formatting).
+(ISO weeks, trend pivot, minutes parsing, formatting), `reviews.ts` (key→result, interval and
+progress text).

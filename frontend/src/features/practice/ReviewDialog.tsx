@@ -1,0 +1,186 @@
+import { useState } from 'react'
+import { Button, Dialog, Kbd, MathText } from '@/components/ui'
+import { useHotkey } from '@/lib/hotkeys'
+import { useDequeue, useDueReviews, useReviewItem, useReviewSummary } from './api'
+import { KIND_LABELS, OUTCOME_CLASS, OUTCOME_LABELS } from './labels'
+import { formatInterval, queueProgress, REVIEW_KEYS, REVIEW_RESULTS, resultForKey } from './reviews'
+import type { ReviewResult } from './types'
+
+const RESULT_LABELS: Record<ReviewResult, string> = {
+  again: 'Again',
+  hard: 'Hard',
+  good: 'Good',
+  easy: 'Easy',
+}
+
+/**
+ * Review mode: one due question at a time, insight hidden until `space`, then 1–4 (or Enter = good)
+ * to rate, `x` to remove ("I know this"). The next item loads by itself.
+ */
+export function ReviewDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  // Mounting the session only while open resets its counters on every opening.
+  return open ? <ReviewSession onClose={onClose} /> : null
+}
+
+function ReviewSession({ onClose }: { onClose: () => void }) {
+  const open = true
+  const due = useDueReviews(undefined, 500)
+  const rate = useReviewItem()
+  const dequeue = useDequeue()
+  const [handled, setHandled] = useState(0)
+  const [revealedId, setRevealedId] = useState<number | null>(null)
+
+  const item = due.data?.[0]
+  const itemId = item?.id
+  const busy = rate.isPending || dequeue.isPending
+
+  const insight = item?.question.insight?.trim() ?? ''
+  const shown =
+    (itemId !== undefined && revealedId === itemId) || (item !== undefined && insight === '')
+  const active = open && item !== undefined && !busy
+
+  function submit(result: ReviewResult) {
+    if (!item || !shown || busy) return
+    rate.mutate({ id: item.id, body: { result } }, { onSuccess: () => setHandled((n) => n + 1) })
+  }
+
+  useHotkey(
+    'space',
+    (e) => {
+      e.preventDefault()
+      setRevealedId(itemId ?? null)
+    },
+    'Reveal the insight',
+    { group: 'Review', enabled: active && !shown },
+  )
+  useHotkey(
+    'enter',
+    (e) => {
+      e.preventDefault()
+      const r = resultForKey('enter')
+      if (shown && r) submit(r)
+      else setRevealedId(itemId ?? null)
+    },
+    'Rate good (reveals first if hidden)',
+    { group: 'Review', enabled: active },
+  )
+  for (const r of REVIEW_RESULTS) {
+    // eslint-disable-next-line react-hooks/rules-of-hooks -- fixed-length constant list
+    useHotkey(REVIEW_KEYS[r], () => submit(r), `Review: ${RESULT_LABELS[r].toLowerCase()}`, {
+      group: 'Review',
+      enabled: active && shown,
+    })
+  }
+  useHotkey(
+    'x',
+    () => {
+      if (item) {
+        dequeue.mutate(item.id, { onSuccess: () => setHandled((n) => n + 1) })
+      }
+    },
+    'Remove from review queue (I know this)',
+    { group: 'Review', enabled: active },
+  )
+
+  const total = handled + (due.data?.length ?? 0)
+  const title = item ? queueProgress(handled, total) : 'Review'
+
+  return (
+    <Dialog open={open} onClose={onClose} title={title} width="max-w-2xl">
+      {due.isError ? (
+        <p className="text-sm text-bad">Can't load the review queue.</p>
+      ) : due.isPending ? (
+        <p className="text-sm text-muted">Loading…</p>
+      ) : !item ? (
+        <Empty handled={handled} />
+      ) : (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted">
+            <span>{KIND_LABELS[item.question.kind]}</span>
+            <span>· difficulty {item.question.difficulty}</span>
+            <span>
+              · first time{' '}
+              <span className={OUTCOME_CLASS[item.question.outcome]}>
+                {OUTCOME_LABELS[item.question.outcome].toLowerCase()}
+              </span>
+            </span>
+            <span>
+              · {item.reps === 0 ? 'new' : `${item.reps} reps`}
+              {item.lapses > 0 ? `, ${item.lapses} lapses` : ''}
+            </span>
+          </div>
+          <div className="text-base">
+            <span className="text-muted">{item.question.source}</span>
+            {item.question.title ? <span> · {item.question.title}</span> : null}
+          </div>
+          {item.question.topics.length > 0 ? (
+            <div className="flex flex-wrap gap-1">
+              {item.question.topics.map((t) => (
+                <span
+                  key={t}
+                  className="rounded border border-border px-1.5 py-0.5 text-xs text-muted"
+                >
+                  {t}
+                </span>
+              ))}
+            </div>
+          ) : null}
+
+          <div className="min-h-24 rounded-md border border-border bg-panel-2 p-3 text-sm">
+            {insight === '' ? (
+              <p className="text-muted">No insight was saved for this question.</p>
+            ) : shown ? (
+              <MathText text={insight} />
+            ) : (
+              <p className="text-muted">
+                Recall the key insight, then press <Kbd>space</Kbd> to check.
+              </p>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {REVIEW_RESULTS.map((r) => (
+              <Button
+                key={r}
+                variant={r === 'good' ? 'primary' : 'ghost'}
+                hotkey={REVIEW_KEYS[r]}
+                disabled={!shown || busy}
+                onClick={() => submit(r)}
+              >
+                {RESULT_LABELS[r]}
+              </Button>
+            ))}
+            <span className="flex-1" />
+            <Button
+              variant="ghost"
+              hotkey="x"
+              disabled={busy}
+              onClick={() => dequeue.mutate(item.id, { onSuccess: () => setHandled((n) => n + 1) })}
+            >
+              I know this
+            </Button>
+          </div>
+          <p className="text-xs text-muted">
+            Currently every {formatInterval(item.interval_days)} · <Kbd>enter</Kbd> = good
+          </p>
+        </div>
+      )}
+    </Dialog>
+  )
+}
+
+function Empty({ handled }: { handled: number }) {
+  const s = useReviewSummary().data
+  return (
+    <div className="space-y-1 text-sm">
+      <p className="font-medium">Nothing due</p>
+      {handled > 0 ? <p className="text-muted">Done: {handled} reviewed this session.</p> : null}
+      {s ? (
+        <p className="text-muted">
+          {s.due_tomorrow} due tomorrow · {s.total_items} in the queue · {s.reviewed_today} reviewed
+          today
+        </p>
+      ) : null}
+    </div>
+  )
+}

@@ -1,5 +1,5 @@
 import { MathText, useToast } from '@/components/ui'
-import { useDeleteQuestion } from './api'
+import { useDeleteQuestion, useEnqueue } from './api'
 import { KIND_SHORT, OUTCOME_CLASS, OUTCOME_LABELS } from './labels'
 import { formatMins, formatTimeOfDay } from './stats'
 import type { QuestionOut } from './types'
@@ -13,6 +13,7 @@ export function QuestionsTable({
   onEdit: (question: QuestionOut) => void
 }) {
   const del = useDeleteQuestion()
+  const enqueue = useEnqueue()
   const { toast } = useToast()
 
   if (questions.length === 0) {
@@ -49,6 +50,12 @@ export function QuestionsTable({
               <span className="text-muted">{q.source}</span>
               {q.title ? <span> · {q.title}</span> : null}
               {q.language ? <span className="text-xs text-muted"> · {q.language}</span> : null}
+              {q.review_item_id !== null ? (
+                <span className="text-xs text-accent" title="In the review queue">
+                  {' '}
+                  ↻
+                </span>
+              ) : null}
             </td>
             <td className="py-1.5 pr-2">
               <div className="flex flex-wrap gap-1">
@@ -73,7 +80,24 @@ export function QuestionsTable({
             >
               {q.insight ? <MathText text={q.insight} compact className="line-clamp-2" /> : null}
             </td>
-            <td className="py-1.5 text-right">
+            <td className="py-1.5 text-right whitespace-nowrap">
+              {q.review_item_id === null ? (
+                <button
+                  type="button"
+                  aria-label={`Add ${q.title ?? q.source} to review queue`}
+                  title="Add to review queue"
+                  disabled={enqueue.isPending}
+                  className="px-1 text-muted hover:text-fg disabled:opacity-40"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    enqueue.mutate(q.id, {
+                      onSuccess: () => toast(`Added to review queue · ${q.title ?? q.source}`),
+                    })
+                  }}
+                >
+                  ↻
+                </button>
+              ) : null}
               <button
                 type="button"
                 aria-label={`Delete ${q.title ?? q.source}`}

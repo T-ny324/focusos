@@ -14,6 +14,9 @@ import type {
   QuestionKind,
   QuestionOut,
   QuickDefaults,
+  ReviewItemOut,
+  ReviewQueueSummary,
+  ReviewRequest,
   TodayPractice,
   TopicStat,
 } from './types'
@@ -37,6 +40,9 @@ export const practiceKeys = {
     ['practice', 'questions', p.start ?? '', p.end ?? '', p.kind ?? '', p.limit ?? 200] as const,
   topics: (start?: string, end?: string) => ['practice', 'topics', start ?? '', end ?? ''] as const,
   trend: (weeks: number) => ['practice', 'trend', weeks] as const,
+  dueReviews: (dayKey?: string, limit?: number) =>
+    ['practice', 'reviews', 'due', dayKey ?? '', limit ?? 50] as const,
+  reviewSummary: ['practice', 'reviews', 'summary'] as const,
 }
 
 // --- fetchers ---------------------------------------------------------------------------
@@ -169,5 +175,66 @@ export function useDeleteQuestion() {
     mutationFn: (id: number) => deleteQuestion(id),
     onSuccess: () => invalidateAfterChange(qc),
     onError: (err) => toastError(err, 'Could not delete the question'),
+  })
+}
+
+// --- spaced repetition (M2) ---------------------------------------------------------------
+
+export function fetchDueReviews(dayKey?: string, limit?: number): Promise<ReviewItemOut[]> {
+  return api.get<ReviewItemOut[]>(`/practice/reviews/due${qs({ day_key: dayKey, limit })}`)
+}
+
+export function fetchReviewSummary(): Promise<ReviewQueueSummary> {
+  return api.get<ReviewQueueSummary>('/practice/reviews/summary')
+}
+
+/** Due items (server day when `dayKey` is omitted), limit 1–500, default 50. */
+export function useDueReviews(dayKey?: string, limit?: number, enabled = true) {
+  return useQuery({
+    queryKey: practiceKeys.dueReviews(dayKey, limit),
+    queryFn: () => fetchDueReviews(dayKey, limit),
+    enabled,
+  })
+}
+
+export function useReviewSummary() {
+  return useQuery({
+    queryKey: practiceKeys.reviewSummary,
+    queryFn: fetchReviewSummary,
+  })
+}
+
+/** Rate a review item (SM-2). Resolves to the updated item. */
+export function useReviewItem() {
+  const qc = useQueryClient()
+  const { toastError } = useToast()
+  return useMutation({
+    mutationFn: ({ id, body }: { id: number; body: ReviewRequest }) =>
+      api.post<ReviewItemOut>(`/practice/reviews/${id}`, body),
+    onSuccess: () => invalidateAfterChange(qc),
+    onError: (err) => toastError(err, 'Could not save the review'),
+  })
+}
+
+/** Add any question to the queue; idempotent. */
+export function useEnqueue() {
+  const qc = useQueryClient()
+  const { toastError } = useToast()
+  return useMutation({
+    mutationFn: (questionId: number) =>
+      api.post<ReviewItemOut>(`/practice/questions/${questionId}/enqueue`),
+    onSuccess: () => invalidateAfterChange(qc),
+    onError: (err) => toastError(err, 'Could not add to the review queue'),
+  })
+}
+
+/** Remove an item from the queue ("I know this"). */
+export function useDequeue() {
+  const qc = useQueryClient()
+  const { toastError } = useToast()
+  return useMutation({
+    mutationFn: (itemId: number) => api.delete<void>(`/practice/reviews/${itemId}`),
+    onSuccess: () => invalidateAfterChange(qc),
+    onError: (err) => toastError(err, 'Could not remove from the review queue'),
   })
 }

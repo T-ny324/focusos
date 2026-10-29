@@ -87,7 +87,7 @@ export interface AccuracyTrendPoint {
   avg_minutes: number | null
 }
 
-// --- spaced repetition (M2; endpoints not mounted yet) ---------------------------
+// --- spaced repetition (M2) ---------------------------
 
 export interface ReviewItemOut {
   id: number
@@ -105,4 +105,12 @@ export interface ReviewRequest {
   result: ReviewResult
   time_minutes?: number | null
   note?: string | null
+}
+
+/** GET /reviews/summary */
+export interface ReviewQueueSummary {
+  due_today: number
+  due_tomorrow: number
+  total_items: number
+  reviewed_today: number
 }

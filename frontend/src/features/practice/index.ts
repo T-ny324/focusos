@@ -3,7 +3,8 @@ export { QuickLogForm } from './QuickLogForm'
 export type { QuickLogFormProps } from './QuickLogForm'
 export { QuickLogDialog } from './QuickLogDialog'
 export { QuickLogHotkey } from './QuickLogHotkey'
-export { usePracticeToday } from './api'
+export { ReviewDialog } from './ReviewDialog'
+export { usePracticeToday, useReviewSummary, useDueReviews } from './api'
 export type {
   AccuracyTrendPoint,
   QuestionCreate,
@@ -11,6 +12,10 @@ export type {
   QuestionOut,
   QuestionOutcome,
   QuickDefaults,
+  ReviewItemOut,
+  ReviewQueueSummary,
+  ReviewRequest,
+  ReviewResult,
   TodayPractice,
   TopicStat,
 } from './types'
