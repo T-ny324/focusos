@@ -9,7 +9,7 @@ Approved plan: `~/.claude/plans/peaceful-crafting-clover.md`.
 |---|---|---|
 | M0 skeleton & contracts | **done** | app boots, empty Today, `make check` green, seed loader |
 | M1 daily-use MVP | **done** | 7 backend modules, 9 frontend features, reviewer findings fixed, `make check` green |
-| M2 learning engine | — | SRS, curricula/projects, applications, brain gym, rule-based planner |
+| M2 learning engine | **built, in review** | SRS, projects, applications, brain gym, rule-based draft generator; migration `6a64642dae9e` |
 | M3 self-knowledge | — | profile analytics, weekly review, export |
 | M4 agents | — | planner/review/profiler/curriculum agents, Anthropic backend |
 
@@ -56,25 +56,29 @@ data/            (gitignored) focusos.db, backups/, server.log
 |---|---|---|---|---|
 | habits | habits, checks, streaks, never-miss-twice, heatmap | ✓ M1 | HabitChecked/Unchecked | — |
 | sessions | focus timer, pause, distraction log, ratings, today summary, hour×dow heatmap | ✓ M1 | SessionStarted/Completed, DistractionLogged | — |
-| practice | question log, quick defaults, tag autocomplete, topic stats, trend; SRS in M2 | ✓ M1 (SRS M2) | QuestionLogged, ReviewItemReviewed (M2) | — |
-| tracks | tracks (seeded), curriculum items + progress log (TradingInterview); projects in M2 | ✓ M1 (projects M2) | CurriculumItemUpdated, ProjectLogged (M2) | — |
-| braingym | cube timer + algorithms, chess log | M2 | CubeSolveLogged, ChessEntryLogged | — |
-| applications | job pipeline | M2 | ApplicationUpdated | — |
-| planner | day plan, blocks, start/skip/smallest-action, MVD, stats; draft generator in M2 | ✓ M1 (generate M2) | PlanCreated, BlockStarted/Completed/Skipped | SessionCompleted |
+| practice | question log, quick defaults, tag autocomplete, topic stats, trend; SRS in M2 | ✓ M1, SRS ✓ M2 | QuestionLogged, ReviewItemReviewed | — |
+| tracks | tracks (seeded), curriculum items + progress log (TradingInterview); projects in M2 | ✓ M1, projects ✓ M2 | CurriculumItemUpdated, ProjectLogged | — |
+| braingym | cube timer + algorithms, chess log | ✓ M2 | CubeSolveLogged, ChessEntryLogged | — |
+| applications | job pipeline | ✓ M2 | ApplicationUpdated | — |
+| planner | day plan, blocks, start/skip/smallest-action, MVD, stats; draft generator in M2 | ✓ M1, generate ✓ M2 | PlanCreated, BlockStarted/Completed/Skipped | SessionCompleted |
 | review | morning plan, shutdown (+backup); weekly review in M3 | ✓ M1 (weekly M3) | MorningPlanDone, DayShutdown, WeeklyReviewCompleted (M3) | — |
 | profile | analytics, best hours, operating manual | M3 (best_hours default since M0) | — | Session/Question/Habit/Block/DayShutdown |
 | agents | providers none/ollama (anthropic M4), CoachAgent, proposals, run log, worker thread | ✓ M1 (4 agents M4) | ProposalDecided | BlockSkipped, DayShutdown |
 
 Frontend features (`src/features/`): today (composition), focus, habits, practice, tracks, planner, review,
-settings, agents — all M1. Each exports its page plus the pieces Today embeds via `index.ts`.
+settings, agents — M1; applications, braingym — M2 (practice review dialog and tracks projects section too). Each exports its page plus the pieces Today embeds via `index.ts`.
 
-### Keyboard map (M1)
+### Keyboard map (M1 + M2)
 Global: `s` start next block · `k` skip next block · `d` log distraction · `q` quick-log question ·
 `h 1..9` toggle habit · `g t/f/h/q/k/p/r/a/b/m/g/,` navigate · `?` shortcuts · `esc` close.
 Focus page: `space` pause/resume · `f` finish (digits rate, `s/p/a` outcome) · `e` edit intention.
 Planner page: `n` add block · `mod+s` save · `←/→` day · `t` today · `c` copy plan from previous day;
 skip dialog `t/a/u/i/o` reasons.
 Review: digits rate · `mod+enter` submit. Practice form: `alt+s/f/h` outcome, Enter submits.
+Practice review mode (M2): `r` open · `space` reveal · `1–4` rate · `x` dequeue.
+Tracks (M2): `p` new project · `w` log work · `e` edit project.
+Applications (M2): `n` new · `↑/↓` select · `e`/Enter edit · `]`/`[` stage · `x` delete.
+Brain gym (M2): `space` hold-to-time · `2` +2 · `x` DNF · `n` scramble · `backspace` delete last · `a` algorithm · `c` chess log.
 Tracks: `o` open TradingInterview · `l` log progress · `n` add module · `j/k` select. Agents: `a/r` accept/reject.
 
 ### Module boundaries (enforced by `scripts/check_module_boundaries.py`, part of `make check`)
@@ -170,3 +174,12 @@ another module; they list such needs under "Needs from integration".
   maths); `MathText` is the only renderer. Used for practice insights first; reuse it for lessons/notes.
 - 2026-10-27 **Test fixtures that fake time must also patch the router's `today_key`**: the sessions tests broke the
   day after they were written because only the service clock was faked (planner already did both).
+- 2026-10-29 **M2 decisions.** SRS is standard SM-2 (ease floor 1.3, again resets interval and counts a lapse);
+  `Question.review_item_id` stays a plain int column to avoid a circular FK between `questions` and `review_items`.
+  Project log minutes count toward the track's weekly minutes (`GET /api/tracks/progress`). An application counts as
+  "sent" when stage >= applied, and `applied_day` is stamped once (first transition) and never rewritten. Cube averages
+  follow WCA rules (drop single best and worst, a DNF counts as the worst; two or more DNFs in the window make the average null; fewer solves than the window gives null). Draft generator
+  (`POST /api/planner/generate`) order: review blocks, MVD focus blocks, applications admin block, Tier 1, Tier 2,
+  Tier 3 last; 201 for a new plan, 409 if a plan exists, `replace: true` regenerates (200) but never when the day
+  is already in progress. `applications_per_day` pref (seed 1, Settings > Minimum viable day) is the quota the
+  generator compares against applications sent that day. One migration for M2: `6a64642dae9e`.

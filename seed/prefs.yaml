@@ -16,5 +16,6 @@ prefs:
     habits_all: true
     focus_minutes: 0
   daily_focus_target_minutes: 300
+  applications_per_day: 1 # daily applications quota used by the draft generator
   week_start: mon
   theme: dark

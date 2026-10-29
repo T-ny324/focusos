@@ -1,5 +1,7 @@
 import { createBrowserRouter } from 'react-router-dom'
 import { AgentsPage } from '@/features/agents'
+import { ApplicationsPage } from '@/features/applications'
+import { BraingymPage } from '@/features/braingym'
 import { FocusPage } from '@/features/focus'
 import { HabitsPage } from '@/features/habits'
 import { PlannerPage } from '@/features/planner'
@@ -25,8 +27,8 @@ export const router = createBrowserRouter([
       { path: 'review', element: <ReviewPage /> },
       { path: 'settings', element: <SettingsPage /> },
       { path: 'agents', element: <AgentsPage /> },
-      { path: 'applications', element: <ComingSoon name="Applications" milestone="M2" /> },
-      { path: 'braingym', element: <ComingSoon name="Brain gym" milestone="M2" /> },
+      { path: 'applications', element: <ApplicationsPage /> },
+      { path: 'braingym', element: <BraingymPage /> },
       { path: 'profile', element: <ComingSoon name="Profile" milestone="M3" /> },
     ],
   },

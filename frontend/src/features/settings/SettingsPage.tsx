@@ -338,6 +338,14 @@ function MvdCard({ p, save }: CardProps) {
             onChange={(v) => setMvd({ habits_all: v === 'all' })}
           />
         </Labelled>
+        <NumberField
+          label="Applications / day"
+          value={p.applications_per_day}
+          min={0}
+          max={20}
+          hint="quota for the draft generator · 0 = none"
+          onCommit={(n) => save({ key: 'applications_per_day', value: n })}
+        />
       </div>
       <p className="mt-2 text-xs text-muted">
         The fallback plan for bad days (BRIEF §3.6): hitting it keeps the streak alive.

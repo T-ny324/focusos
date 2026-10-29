@@ -29,6 +29,8 @@ export interface Prefs {
   tier3_protected_minutes: number
   minimum_viable_day: MinimumViableDay
   daily_focus_target_minutes: number
+  /** Daily applications quota used by the planner's draft generator (M2). */
+  applications_per_day: number
   week_start: string
   theme: Theme
 }
