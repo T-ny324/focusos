@@ -230,3 +230,23 @@ export function shiftDayKey(dayKey: string, days: number): string {
 export function firstPlanned(blocks: BlockOut[]): BlockOut | undefined {
   return blocks.find((b) => b.status === 'planned')
 }
+
+/** A 409 from /planner/generate means either "a draft exists" (replaceable) or "the day is in
+ * progress" (not). Tell them apart by the server's message; anything unclear is treated as not
+ * replaceable so we never offer to overwrite a day that has started. */
+export function isReplaceableConflict(message: string): boolean {
+  // Backend wording: "a plan for <day> already exists; pass replace=true to regenerate it"
+  // versus "the plan for <day> is in progress; edit it instead".
+  return /replace=true|already exists/i.test(message) && !/in progress/i.test(message)
+}
+
+/** "Draft: 5 blocks, 150 min" */
+export function draftSummary(blocks: number, minutes: number): string {
+  return `Draft: ${blocks} block${blocks === 1 ? '' : 's'}, ${minutes} min`
+}
+
+/** "3 items" / "1 item" for review blocks; null for the others. */
+export function reviewItemsLabel(kind: string, ids: readonly number[]): string | null {
+  if (kind !== 'review') return null
+  return `${ids.length} item${ids.length === 1 ? '' : 's'}`
+}

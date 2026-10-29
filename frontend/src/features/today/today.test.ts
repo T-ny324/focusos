@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  dueReviewsLine,
   isEveningLocal,
   mvdLine,
   questionsLine,
@@ -84,5 +85,13 @@ describe('isEveningLocal', () => {
     expect(isEveningLocal(new Date(2026, 9, 26, 20, 0), '20:00')).toBe(true)
     expect(isEveningLocal(new Date(2026, 9, 27, 1, 0), '20:00')).toBe(true)
     expect(isEveningLocal(new Date(2026, 9, 27, 4, 0), '20:00')).toBe(false)
+  })
+})
+
+describe('dueReviewsLine', () => {
+  it('pluralises', () => {
+    expect(dueReviewsLine(0)).toBe('No reviews due')
+    expect(dueReviewsLine(1)).toBe('1 review due')
+    expect(dueReviewsLine(12)).toBe('12 reviews due')
   })
 })

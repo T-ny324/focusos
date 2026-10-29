@@ -83,3 +83,9 @@ export function isEveningLocal(date: Date, shutdownTime: string): boolean {
   if (date.getHours() < DEFAULT_ROLLOVER_HOUR) return true
   return date.getHours() * 60 + date.getMinutes() >= parseHHMM(shutdownTime)
 }
+
+/** "No reviews due" / "1 review due" / "12 reviews due". */
+export function dueReviewsLine(count: number): string {
+  if (count <= 0) return 'No reviews due'
+  return count === 1 ? '1 review due' : `${count} reviews due`
+}

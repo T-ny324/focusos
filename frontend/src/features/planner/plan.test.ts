@@ -3,12 +3,15 @@ import {
   blockMinutes,
   countByStatus,
   defaultBlockMinutes,
+  draftSummary,
   intentionText,
   isDirty,
   isEditable,
+  isReplaceableConflict,
   mergeServer,
   nextStartTime,
   overlaps,
+  reviewItemsLabel,
   rowFromBlock,
   shiftDayKey,
   sumByTier,
@@ -209,5 +212,28 @@ describe('countByStatus / shiftDayKey', () => {
   it('shifts across month and year boundaries', () => {
     expect(shiftDayKey('2026-10-31', 1)).toBe('2026-11-01')
     expect(shiftDayKey('2027-01-01', -1)).toBe('2026-12-31')
+  })
+})
+
+describe('draft helpers', () => {
+  it('isReplaceableConflict', () => {
+    expect(
+      isReplaceableConflict(
+        'a plan for 2026-10-29 already exists; pass replace=true to regenerate it',
+      ),
+    ).toBe(true)
+    expect(isReplaceableConflict('the plan for 2026-10-29 is in progress; edit it instead')).toBe(
+      false,
+    )
+    expect(isReplaceableConflict('nope')).toBe(false)
+  })
+  it('draftSummary', () => {
+    expect(draftSummary(1, 25)).toBe('Draft: 1 block, 25 min')
+    expect(draftSummary(4, 150)).toBe('Draft: 4 blocks, 150 min')
+  })
+  it('reviewItemsLabel', () => {
+    expect(reviewItemsLabel('review', [1, 2])).toBe('2 items')
+    expect(reviewItemsLabel('review', [1])).toBe('1 item')
+    expect(reviewItemsLabel('focus', [1])).toBeNull()
   })
 })

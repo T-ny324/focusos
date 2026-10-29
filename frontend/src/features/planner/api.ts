@@ -2,9 +2,10 @@
  * ['focus'] (starting a block creates a session). Errors surface through the toast verbatim. */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useToast } from '@/components/ui/useToast'
-import { api, qs } from '@/lib/api'
+import { api, ApiError, qs } from '@/lib/api'
 import type {
   BlockOut,
+  GenerateRequest,
   CompletionStats,
   MvdStatus,
   NextBlock,
@@ -65,15 +66,23 @@ export function useCompletionStats(start?: string, end?: string) {
   })
 }
 
+function isApiStatus(err: unknown, status: number): boolean {
+  return err instanceof ApiError && err.status === status
+}
+
 function usePlannerMutation<TVars, TOut>(
   mutationFn: (vars: TVars) => Promise<TOut>,
   errorFallback: string,
+  options: { quietStatus?: number } = {},
 ) {
   const qc = useQueryClient()
   const { toastError } = useToast()
   return useMutation({
     mutationFn,
-    onError: (err) => toastError(err, errorFallback),
+    onError: (err) => {
+      if (options.quietStatus !== undefined && isApiStatus(err, options.quietStatus)) return
+      toastError(err, errorFallback)
+    },
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: plannerKeys.all })
       void qc.invalidateQueries({ queryKey: ['today'] })
@@ -124,5 +133,15 @@ export function useSmallestAction() {
     ({ id, body }: { id: number; body: SmallestNextAction }) =>
       api.post<BlockOut>(`/planner/blocks/${id}/smallest`, body),
     'Could not add the 2-minute block',
+  )
+}
+
+/** Rule-based draft. 409 is not toasted here: callers decide (replace confirm vs. server message);
+ * see `useDraftFlow`. */
+export function useGenerateDraft() {
+  return usePlannerMutation(
+    (body: GenerateRequest) => api.post<PlanOut>('/planner/generate', body),
+    'Could not generate a draft',
+    { quietStatus: 409 },
   )
 }

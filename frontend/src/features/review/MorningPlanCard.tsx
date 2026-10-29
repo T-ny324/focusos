@@ -1,5 +1,7 @@
 import { useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { Button, Card, Kbd, RatingPicker, useToast } from '@/components/ui'
+import { useDraftFlow } from '@/features/planner'
 import { useHotkey } from '@/lib/hotkeys'
 import { useDayReview, useMorningPlan } from './api'
 import { useLatestRef } from './hooks'
@@ -56,7 +58,31 @@ export function MorningPlanCard({
       />
     )
   }
-  return <MorningPlanDone day={day.data} onEdit={() => setEditing(true)} />
+  return <MorningPlanDone day={day.data} dayKey={dayKey} onEdit={() => setEditing(true)} />
+}
+
+/** Secondary action once the top 3 is saved. Button only (click, or Tab + Enter): no hotkey. */
+function DraftFromTop3({ top3, dayKey }: { top3: string[]; dayKey?: string }) {
+  const draft = useDraftFlow()
+  const navigate = useNavigate()
+  return (
+    <div className="mt-3 space-y-1">
+      <Button
+        type="button"
+        disabled={draft.pending}
+        onClick={() =>
+          draft.generate({ day_key: dayKey ?? null, top3 }, () => navigate('/planner'))
+        }
+      >
+        Draft the day from these →
+      </Button>
+      <p className="text-xs text-muted">
+        A rule-based draft from your tracks, due reviews and budget. It is not a recommendation;
+        edit it in the planner.
+      </p>
+      {draft.dialog}
+    </div>
+  )
 }
 
 function MorningPlanForm({
@@ -173,7 +199,15 @@ function MorningPlanForm({
   )
 }
 
-function MorningPlanDone({ day, onEdit }: { day: DayReviewOut; onEdit: () => void }) {
+function MorningPlanDone({
+  day,
+  dayKey,
+  onEdit,
+}: {
+  day: DayReviewOut
+  dayKey?: string
+  onEdit: () => void
+}) {
   return (
     <Card
       title="Morning plan"
@@ -197,6 +231,7 @@ function MorningPlanDone({ day, onEdit }: { day: DayReviewOut; onEdit: () => voi
       ) : (
         <p className="mt-2 text-sm text-muted">No top 3 set.</p>
       )}
+      <DraftFromTop3 top3={day.top3} dayKey={dayKey} />
     </Card>
   )
 }

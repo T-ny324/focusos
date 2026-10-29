@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { Card } from '@/components/ui'
+import { NextActionsCard, usePipelineSummary } from '@/features/applications'
 import { PendingProposals } from '@/features/agents'
 import { useTodaySummary } from '@/features/focus'
 import { HabitChecklist, useHabitsToday } from '@/features/habits'
@@ -8,9 +9,10 @@ import { NextBlockButton, PlanBlockList, useMvdStatus, usePlan } from '@/feature
 import { usePracticeToday } from '@/features/practice'
 import { RitualStatus } from '@/features/review'
 import { useHealth, usePrefs } from '@/features/settings'
-import { useTracks } from '@/features/tracks'
+import { NextActionsList, nextActions, useProjects, useTracks } from '@/features/tracks'
 import { formatDayKey, formatMinutes } from '@/lib/time'
 import {
+  dueReviewsLine,
   isEveningLocal,
   mvdLine,
   questionsLine,
@@ -30,6 +32,8 @@ export function TodayPage() {
   const habits = useHabitsToday()
   const plan = usePlan()
   const prefs = usePrefs()
+  const pipeline = usePipelineSummary()
+  const projects = useProjects()
 
   const failed = [health, summary, tracks, practice, mvd, habits, plan].some((q) => q.isError)
 
@@ -41,6 +45,11 @@ export function TodayPage() {
   const streaks = habits.data ? streakSummary(habits.data.items) : null
   const mvdInfo = mvd.data ? mvdLine(mvd.data) : null
   const hasPlannedLeft = plan.data ? plan.data.blocks.some((b) => b.status === 'planned') : true
+  // Application/project cards render only with content; they share the queries with their cards.
+  const hasApplicationActions = pipeline.data
+    ? pipeline.data.next_actions.length > 0 || pipeline.data.due_soon.length > 0
+    : false
+  const hasProjectActions = nextActions(projects.data ?? [], 1).length > 0
   const shutdownTime = prefs.data?.shutdown_time
   const showShutdown =
     plan.data !== undefined &&
@@ -61,7 +70,7 @@ export function TodayPage() {
         <RitualStatus compact />
       </header>
 
-      <div className="grid grid-cols-2 gap-3 text-sm lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 text-sm lg:grid-cols-5">
         <Stat
           label="Focus today"
           value={
@@ -85,6 +94,18 @@ export function TodayPage() {
               <div className={`text-xs ${mvdInfo.ok ? 'text-ok' : 'text-warn'}`}>
                 {mvdInfo.text}
               </div>
+            ) : null
+          }
+        />
+        <Stat
+          label="Reviews"
+          value={practice.data ? String(practice.data.due_reviews) : DASH}
+          sub={practice.data ? dueReviewsLine(practice.data.due_reviews) : DASH}
+          extra={
+            practice.data && practice.data.due_reviews > 0 ? (
+              <Link to="/practice" className="text-xs text-accent hover:underline">
+                Review on Practice · r
+              </Link>
             ) : null
           }
         />
@@ -134,6 +155,11 @@ export function TodayPage() {
               <PlanBlockList compact />
             )}
           </Card>
+          {hasProjectActions ? (
+            <Card title="Projects">
+              <NextActionsList />
+            </Card>
+          ) : null}
         </div>
 
         <div className="space-y-3">
@@ -149,6 +175,11 @@ export function TodayPage() {
           >
             <HabitChecklist compact />
           </Card>
+          {hasApplicationActions ? (
+            <NextActionsCard />
+          ) : (
+            <p className="px-1 text-xs text-muted">No application next actions</p>
+          )}
           <PendingProposals compact limit={3} />
           {showShutdown ? (
             <Card>

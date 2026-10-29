@@ -5,6 +5,7 @@ import { useTracks } from '@/features/tracks'
 import { formatDayKey, todayKey } from '@/lib/time'
 import { useCompletionStats, useCopyPlan, useDeletePlan, useMvdStatus, usePlan } from './api'
 import { usePlannerHotkey } from './hotkeys'
+import { useDraftFlow } from './useDraftFlow'
 import { PlanEditor } from './PlanEditor'
 import { shiftDayKey } from './plan'
 import type { CompletionStats, MvdStatus } from './types'
@@ -108,6 +109,11 @@ export function PlannerPage() {
       },
     )
   usePlannerHotkey('c', copyFromPrevious, 'Copy plan from previous day')
+  const draft = useDraftFlow()
+  const [generation, setGeneration] = useState(0)
+  const generateDraft = () => draft.generate({ day_key: dayKey }, () => setGeneration((g) => g + 1))
+  // `shift+g` is not expressible in the registry (shift is dropped for printable keys), so mod+g.
+  usePlannerHotkey('mod+g', generateDraft, 'Generate a draft plan for this day')
   const remove = useDeletePlan()
   const [confirmDelete, setConfirmDelete] = useState(false)
   const deletePlan = () =>
@@ -160,6 +166,15 @@ export function PlannerPage() {
             Copy to next day →
           </Button>
           <Button
+            className="px-2 py-0.5 text-xs"
+            hotkey="mod+g"
+            disabled={draft.pending}
+            title="Rule-based draft from your tracks, due reviews and budget. Not a recommendation."
+            onClick={generateDraft}
+          >
+            Generate draft
+          </Button>
+          <Button
             variant="danger"
             className="px-2 py-0.5 text-xs"
             disabled={!plan.data || remove.isPending}
@@ -173,6 +188,7 @@ export function PlannerPage() {
           </span>
         </div>
       </header>
+      {draft.dialog}
       <Dialog
         open={confirmDelete}
         onClose={() => setConfirmDelete(false)}
@@ -198,7 +214,7 @@ export function PlannerPage() {
         <p className="text-sm text-muted">Loading…</p>
       ) : (
         <PlanEditor
-          key={dayKey}
+          key={`${dayKey}:${generation}`}
           dayKey={dayKey}
           plan={plan.data}
           tracks={tracks.data}

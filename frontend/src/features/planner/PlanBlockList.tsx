@@ -4,7 +4,7 @@ import { Button, useToast } from '@/components/ui'
 import { useCurrentSession } from '@/features/focus'
 import { TrackBadge, useTracks } from '@/features/tracks'
 import { useStartBlock, usePlan } from './api'
-import { hhmm } from './plan'
+import { hhmm, reviewItemsLabel } from './plan'
 import { SkipDialog } from './SkipDialog'
 import { StatusPill } from './StatusPill'
 import type { BlockOut } from './types'
@@ -65,7 +65,17 @@ export function PlanBlockList({ dayKey, compact = false }: { dayKey?: string; co
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <TrackBadge trackKey={b.track_key} tracks={tracks.data} className="shrink-0" />
+                {b.kind !== 'focus' ? (
+                  <span className="shrink-0 rounded border border-border px-1 text-[10px] uppercase tracking-wide text-muted">
+                    {b.kind}
+                  </span>
+                ) : null}
                 <span className="min-w-0 truncate text-sm">{b.action}</span>
+                {reviewItemsLabel(b.kind, b.review_item_ids) ? (
+                  <span className="shrink-0 text-xs text-muted">
+                    {reviewItemsLabel(b.kind, b.review_item_ids)}
+                  </span>
+                ) : null}
               </div>
               {!compact ? (
                 <p className="mt-0.5 truncate text-xs text-muted">

@@ -17,6 +17,7 @@ import {
   nextStartTime,
   overlaps,
   planVersion,
+  reviewItemsLabel,
   rowsFromBlocks,
   sumByTier,
   toBlockIn,
@@ -295,12 +296,19 @@ export function PlanEditor({ dayKey, plan, tracks, windowStart, presets }: PlanE
                       aria-label={`Row ${i + 1} place`}
                       onChange={(e) => patch(r.key, { place: e.target.value })}
                     />
-                    <Select
-                      options={KIND_OPTIONS}
-                      value={r.kind}
-                      aria-label={`Row ${i + 1} kind`}
-                      onChange={(e) => patch(r.key, { kind: e.target.value as BlockKind })}
-                    />
+                    <span className="flex flex-col gap-0.5">
+                      <Select
+                        options={KIND_OPTIONS}
+                        value={r.kind}
+                        aria-label={`Row ${i + 1} kind`}
+                        onChange={(e) => patch(r.key, { kind: e.target.value as BlockKind })}
+                      />
+                      {reviewItemsLabel(r.kind, r.review_item_ids) ? (
+                        <span className="text-xs text-muted">
+                          {reviewItemsLabel(r.kind, r.review_item_ids)}
+                        </span>
+                      ) : null}
+                    </span>
                     <Select
                       options={PRESET_OPTIONS}
                       value={r.preset}

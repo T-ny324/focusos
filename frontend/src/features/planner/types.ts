@@ -109,3 +109,14 @@ export interface PlanCopyRequest {
   to_day_key: string
   replace?: boolean
 }
+
+/** POST /planner/generate: rule-based draft. 409 when a draft exists (and `replace` is false) or the
+ * day is already in progress; 422 for a bad window. */
+export interface GenerateRequest {
+  day_key?: string | null
+  available_minutes?: number | null
+  window_start?: string | null
+  window_end?: string | null
+  top3?: string[]
+  replace?: boolean
+}
