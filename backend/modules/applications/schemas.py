@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.core.clock import DayKey
 from backend.core.types import ApplicationStage, RoleType
+
+DAY_KEY_PATTERN = r"^\d{4}-\d{2}-\d{2}$"
 
 
 class ApplicationCreate(BaseModel):
@@ -27,8 +30,9 @@ class ApplicationUpdate(BaseModel):
     role: str | None = None
     role_type: RoleType | None = None
     stage: ApplicationStage | None = None
+    # None = unchanged; "" = clear (stored as NULL) for next_action, deadline, url and notes.
     next_action: str | None = None
-    deadline: date | None = None
+    deadline: date | Literal[""] | None = None
     url: str | None = None
     priority: int | None = Field(default=None, ge=1, le=3)
     notes: str | None = None
