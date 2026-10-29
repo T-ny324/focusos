@@ -2,13 +2,13 @@
 
 Priority tracks (Tier 1–3 with weights and weekly targets), curricula (ordered milestones/lessons/modules per
 track — the TradingInterview module tracker is curriculum items with `kind=module` on the `tradinginterview`
-track), and engineering project logs (M2).
+track), and engineering projects with work logs (M2).
 
 ## Public interface
 - `service.TracksService(session)`; errors `service.TrackNotFoundError`, `service.TrackAlreadyExistsError`,
-  `service.CurriculumItemNotFoundError`.
+  `service.CurriculumItemNotFoundError`, `service.ProjectNotFoundError`.
 - `schemas.*` (`TrackCreate/Update/Out`, `CurriculumItemCreate/Update/Out`, `CurriculumProgress`,
-  `TrackProgress`; project schemas are M2).
+  `TrackProgress`; `ProjectCreate/Update/Out`, `ProjectLogCreate/Out`).
 - Seed: `tracks.items[]` in `seed/tracks.yaml` (matched by `key`). No curriculum items are seeded — Tony adds
   course modules in the UI.
 
@@ -18,6 +18,9 @@ track), and engineering project logs (M2).
   `url`, `notes`, `status`, `progress_pct`, `time_spent_minutes`, `completed_at`, `created_at`, `updated_at`.
 - `curriculum_progress_log` (M1): one row per `set_progress` call — `item_id` FK (cascade), `day_key`,
   `minutes_added`, `pct_after`, `note`, `created_at`. This is what weekly minutes and history are read from.
+- `projects` (M2): `track_key` FK (cascade), `name`, `goal`, `next_action`, `blockers`, `status`
+  (active/paused/done), `created_at`, `updated_at`.
+- `project_log` (M2): `project_id` FK (cascade), `text`, `minutes`, `day_key` (indexed), `created_at`.
 
 ## Endpoints (prefix `/api/tracks`)
 | Method | Path | Milestone | Notes |
@@ -31,9 +34,13 @@ track), and engineering project logs (M2).
 | DELETE | `/items/{id}` | M1 | 204 (log rows cascade) · 404 |
 | POST | `/items/{id}/progress` | M1 | `CurriculumProgress` → `CurriculumItemOut` · 404 |
 | GET | `/progress` | M1 | `list[TrackProgress]`, one per active track in seeded order |
-| GET / POST | `/projects` | M2 | NotImplemented |
-| PATCH | `/projects/{id}` | M2 | NotImplemented |
-| POST | `/projects/{id}/log` | M2 | NotImplemented |
+| GET | `/projects?track_key=&include_done=` | M2 | `list[ProjectOut]` · 404 unknown track |
+| POST | `/projects` | M2 | `ProjectCreate` → 201 · 404 unknown track |
+| GET | `/projects/{id}` | M2 | 404 |
+| PATCH | `/projects/{id}` | M2 | partial · 404 · 422 blank name |
+| DELETE | `/projects/{id}` | M2 | 204 (entries cascade) · 404 |
+| POST | `/projects/{id}/log` | M2 | `ProjectLogCreate` → 201 · 404 · 409 project is done |
+| GET | `/projects/{id}/log?limit=` | M2 | newest first (default 50) · 404 |
 
 ## Rules
 - `set_progress(item_id, CurriculumProgress)`: `progress_pct` **replaces** the current value; `minutes_added`
@@ -45,13 +52,22 @@ track), and engineering project logs (M2).
 - `update_item`: partial update. `status=done` stamps `completed_at` (if unset) and lifts `progress_pct` to
   100 if lower; `status=todo|in_progress` clears `completed_at` (pct untouched). No event.
 - `progress_summary`: per active track — `items_total`, `items_done`, `pct = done/total` (0.0 with no items),
-  `minutes_this_week` = sum of log minutes whose `day_key` falls in the current ISO week
-  (`week_bounds(week_key_for(today_key()))`), `weekly_target_minutes` from the track.
+  `minutes_this_week` = sum of curriculum log minutes **plus project log minutes** whose `day_key` falls in the current
+  ISO week (`week_bounds(week_key_for(today_key()))`), `weekly_target_minutes` from the track.
+- `list_projects`: ordered active, paused, done then `updated_at` desc; done hidden unless
+  `include_done`; unknown `track_key` → `TrackNotFoundError`. `total_minutes` / `last_entry_at` come from one
+  aggregate join (no N+1).
+- `update_project`: only non-None fields change, strings stripped, blank `name` → `ValueError` (422);
+  bumps `updated_at`. `delete_project` cascades entries. Unknown id → `ProjectNotFoundError`.
+- `log_entry`: `day_key = today_key()`, bumps project `updated_at`; a `done` project raises
+  `ValueError("project is done")` (API: 409). `list_entries(project_id, limit=50)` newest first.
+- `minutes_on_day(track_key, day_key)`: curriculum + project log minutes for that day.
 - `now_utc` and `today_key` are imported by name into `service.py` so tests can monkeypatch them.
 
 ## Events
 - Publishes: `CurriculumItemUpdated(item_id, track_key, progress_pct, minutes_added, completed, day_key)`
-  from `set_progress`, after commit. `ProjectLogged` is M2.
+  from `set_progress`, after commit.
+  `ProjectLogged(project_id, track_key, minutes, day_key)` from `log_entry`, after commit.
 - Consumes: none (leaf module).
 
 ## Notes

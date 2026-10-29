@@ -7,7 +7,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.core.clock import now_utc
 from backend.core.db import Base, UTCDateTime, str_enum
-from backend.core.types import CurriculumItemKind, ItemStatus, PresetKind
+from backend.core.types import CurriculumItemKind, ItemStatus, PresetKind, ProjectStatus
 
 
 class Track(Base):
@@ -77,4 +77,40 @@ class CurriculumProgressLog(Base):
     item: Mapped[CurriculumItem] = relationship(back_populates="progress_logs")
 
 
-# M2 adds Project and ProjectLogEntry.
+class Project(Base):
+    """An engineering project on a track (Tier 2 time is logged through these)."""
+
+    __tablename__ = "projects"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    track_key: Mapped[str] = mapped_column(ForeignKey("tracks.key", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    goal: Mapped[str] = mapped_column(Text)
+    next_action: Mapped[str | None] = mapped_column(String(300))
+    blockers: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[ProjectStatus] = mapped_column(
+        str_enum(ProjectStatus), default=ProjectStatus.ACTIVE
+    )
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now_utc)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now_utc)
+
+    entries: Mapped[list[ProjectLogEntry]] = relationship(
+        back_populates="project", cascade="all, delete-orphan", passive_deletes=True
+    )
+
+
+class ProjectLogEntry(Base):
+    """One work-log entry on a project; minutes feed the track's weekly total."""
+
+    __tablename__ = "project_log"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    text: Mapped[str] = mapped_column(Text)
+    minutes: Mapped[int] = mapped_column(default=0)
+    day_key: Mapped[str] = mapped_column(String(10), index=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now_utc)
+
+    project: Mapped[Project] = relationship(back_populates="entries")
