@@ -1,5 +1,8 @@
 export { TracksPage } from './TracksPage'
 export { TrackBadge } from './TrackBadge'
+export { ProjectsSection } from './ProjectsSection'
+export { NextActionsList } from './NextActionsList'
+export { nextActions, parseMinutesInput, relativeDay, sortProjects } from './projects'
 export {
   fetchItems,
   fetchProgress,
@@ -7,6 +10,12 @@ export {
   trackByKey,
   trackKeys,
   useCreateItem,
+  useCreateProject,
+  useDeleteProject,
+  useLogProjectEntry,
+  useProjectLog,
+  useProjects,
+  useUpdateProject,
   useCreateTrack,
   useDeleteItem,
   useItems,
@@ -35,6 +44,12 @@ export type {
   CurriculumProgress,
   ItemStatus,
   PresetKind,
+  ProjectCreate,
+  ProjectLogCreate,
+  ProjectLogOut,
+  ProjectOut,
+  ProjectStatus,
+  ProjectUpdate,
   Tier,
   Track,
   TrackCreate,

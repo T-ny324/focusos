@@ -8,6 +8,11 @@ import type {
   CurriculumItemOut,
   CurriculumItemUpdate,
   CurriculumProgress,
+  ProjectCreate,
+  ProjectLogCreate,
+  ProjectLogOut,
+  ProjectOut,
+  ProjectUpdate,
   Track,
   TrackCreate,
   TrackProgress,
@@ -19,6 +24,9 @@ export const trackKeys = {
   list: (includeInactive = false) => ['tracks', 'list', includeInactive] as const,
   items: (trackKey?: string) => ['tracks', 'items', trackKey ?? 'all'] as const,
   progress: ['tracks', 'progress'] as const,
+  projects: (trackKey?: string, includeDone = false) =>
+    ['tracks', 'projects', trackKey ?? 'all', includeDone] as const,
+  projectLog: (id: number, limit = 50) => ['tracks', 'project-log', id, limit] as const,
 }
 
 export function fetchTracks(includeInactive = false): Promise<Track[]> {
@@ -150,4 +158,61 @@ export function useWeekSessionMinutes(dayKey?: string) {
     queryFn: () => api.get<TrackSessionMinutes[]>(`/sessions/by-track${qs({ start, end })}`),
     staleTime: 30_000,
   })
+}
+
+// --- projects (M2) -------------------------------------------------------------
+// Project writes invalidate trackKeys.all too (progress minutes include project log minutes).
+
+/** Projects ordered active, paused, done. Done ones only with `includeDone`. */
+export function useProjects(trackKey?: string, includeDone = false) {
+  return useQuery({
+    queryKey: trackKeys.projects(trackKey, includeDone),
+    queryFn: () =>
+      api.get<ProjectOut[]>(
+        `/tracks/projects${qs({ track_key: trackKey, include_done: includeDone || undefined })}`,
+      ),
+  })
+}
+
+/** Newest-first log entries of one project. Pass `null` to stay idle. */
+export function useProjectLog(projectId: number | null, limit = 5) {
+  return useQuery({
+    queryKey: trackKeys.projectLog(projectId ?? -1, limit),
+    queryFn: () => api.get<ProjectLogOut[]>(`/tracks/projects/${projectId}/log${qs({ limit })}`),
+    enabled: projectId !== null,
+  })
+}
+
+/** POST /tracks/projects */
+export function useCreateProject() {
+  return useTracksMutation(
+    (body: ProjectCreate) => api.post<ProjectOut>('/tracks/projects', body),
+    'Could not create the project',
+  )
+}
+
+/** PATCH /tracks/projects/{id} */
+export function useUpdateProject() {
+  return useTracksMutation(
+    ({ id, patch }: { id: number; patch: ProjectUpdate }) =>
+      api.patch<ProjectOut>(`/tracks/projects/${id}`, patch),
+    'Could not update the project',
+  )
+}
+
+/** DELETE /tracks/projects/{id} (entries cascade) */
+export function useDeleteProject() {
+  return useTracksMutation(
+    (id: number) => api.delete<void>(`/tracks/projects/${id}`),
+    'Could not delete the project',
+  )
+}
+
+/** POST /tracks/projects/{id}/log (409 when the project is done) */
+export function useLogProjectEntry() {
+  return useTracksMutation(
+    ({ id, body }: { id: number; body: ProjectLogCreate }) =>
+      api.post<ProjectLogOut>(`/tracks/projects/${id}/log`, body),
+    'Could not log the work',
+  )
 }

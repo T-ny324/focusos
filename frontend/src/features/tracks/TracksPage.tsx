@@ -1,6 +1,7 @@
 import { trackByKey, useItems, useTrackProgress, useTracks, useWeekSessionMinutes } from './api'
 import { useHealth } from '@/features/settings'
 import { CurriculaSection } from './CurriculaSection'
+import { ProjectsSection } from './ProjectsSection'
 import { sortItems } from './progress'
 import { TI_KEY, TradingInterviewPanel } from './TradingInterviewPanel'
 import { TracksTable } from './TracksTable'
@@ -43,6 +44,7 @@ export function TracksPage() {
       />
       <TracksTable tracks={all} sessionMinutes={sessionMinutes} />
       <CurriculaSection tracks={others} items={allItems} progress={prog} />
+      <ProjectsSection tracks={all} />
     </div>
   )
 }

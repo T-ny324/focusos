@@ -104,3 +104,55 @@ export interface TrackProgress {
   minutes_this_week: number
   weekly_target_minutes: number
 }
+
+// --- projects (M2) ---
+
+export type ProjectStatus = 'active' | 'paused' | 'done'
+
+/** POST /tracks/projects — `status` defaults to `active`. */
+export interface ProjectCreate {
+  track_key: string
+  name: string
+  goal: string
+  next_action?: string | null
+  blockers?: string | null
+  status?: ProjectStatus
+}
+
+/** PATCH /tracks/projects/{id} — partial; strings are stripped, blank `name` → 422. */
+export interface ProjectUpdate {
+  name?: string
+  goal?: string
+  next_action?: string | null
+  blockers?: string | null
+  status?: ProjectStatus
+}
+
+/** POST /tracks/projects/{id}/log — 409 when the project is done. */
+export interface ProjectLogCreate {
+  text: string
+  minutes?: number
+}
+
+export interface ProjectLogOut {
+  id: number
+  project_id: number
+  text: string
+  minutes: number
+  day_key: string
+  created_at: string
+}
+
+export interface ProjectOut {
+  id: number
+  track_key: string
+  name: string
+  goal: string
+  next_action: string | null
+  blockers: string | null
+  status: ProjectStatus
+  created_at: string
+  updated_at: string
+  total_minutes: number
+  last_entry_at: string | null
+}
