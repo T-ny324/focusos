@@ -112,3 +112,10 @@ class ReviewRequest(BaseModel):
     result: ReviewResult
     time_minutes: float | None = None
     note: str | None = None
+
+
+class ReviewQueueSummary(BaseModel):
+    due_today: int
+    due_tomorrow: int
+    total_items: int
+    reviewed_today: int

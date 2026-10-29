@@ -12,7 +12,7 @@ from collections.abc import Iterable
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from backend.core.clock import (
@@ -25,14 +25,24 @@ from backend.core.clock import (
     week_bounds,
     week_key_for,
 )
-from backend.core.domain_events import QuestionLogged
+from backend.core.domain_events import QuestionLogged, ReviewItemReviewed
 from backend.core.events import bus
-from backend.core.types import QuestionKind, QuestionOutcome
+from backend.core.types import QuestionKind, QuestionOutcome, ReviewResult
 from backend.modules.practice import schemas
-from backend.modules.practice.models import Question
+from backend.modules.practice.models import Question, ReviewItem, ReviewLog
 from backend.modules.practice.topics import normalise_topic, normalise_topics
 
 MAX_LIST_LIMIT = 1000
+MAX_DUE_LIMIT = 500
+MIN_EASE = 1.3
+START_EASE = 2.5
+_QUALITY = {
+    ReviewResult.AGAIN: 1,
+    ReviewResult.HARD: 3,
+    ReviewResult.GOOD: 4,
+    ReviewResult.EASY: 5,
+}
+_NEEDS_REVIEW = (QuestionOutcome.FAILED, QuestionOutcome.HINT)
 RECENT_SOURCES = 8
 RECENT_TOPICS = 12
 DEFAULT_KIND = QuestionKind.PROBABILITY
@@ -48,16 +58,31 @@ class QuestionNotFoundError(LookupError):
         self.question_id = question_id
 
 
+def _today() -> DayKey:
+    """Current logical day; goes through the module-level `now_utc` so tests can freeze it."""
+    return day_key_for(now_utc())
+
+
+class ReviewItemNotFoundError(LookupError):
+    """Raised for an unknown review item id. The router turns it into a 404."""
+
+    def __init__(self, item_id: int) -> None:
+        super().__init__(f"review item {item_id} not found")
+        self.item_id = item_id
+
+
 class PracticeService:
     def __init__(self, session: Session) -> None:
         self.session = session
 
     # --- M1: logging --------------------------------------------------------------
     def log_question(self, data: schemas.QuestionCreate) -> schemas.QuestionOut:
-        """Publishes QuestionLogged. (M2: failed/hint outcomes also create a ReviewItem.)"""
+        """Publishes QuestionLogged. Failed/hint outcomes also create a ReviewItem due tomorrow."""
         logged_at = ensure_utc(data.logged_at) if data.logged_at is not None else now_utc()
         row = Question(**self._payload(data, logged_at))
         self.session.add(row)
+        if row.outcome in _NEEDS_REVIEW:
+            self._create_item(row)
         self.session.commit()
         out = schemas.QuestionOut.model_validate(row)
         bus.publish(
@@ -84,6 +109,8 @@ class PracticeService:
         logged_at = ensure_utc(data.logged_at) if data.logged_at is not None else row.logged_at
         for field, value in self._payload(data, logged_at).items():
             setattr(row, field, value)
+        if row.outcome in _NEEDS_REVIEW and row.review_item is None:
+            self._create_item(row)
         self.session.commit()
         return schemas.QuestionOut.model_validate(row)
 
@@ -174,7 +201,7 @@ class PracticeService:
             by_kind=by_kind,
             solved=solved,
             failed_or_hint=len(rows) - solved,
-            due_reviews=0,  # M2: len(self.due_reviews(day_key))
+            due_reviews=self.due_count(day_key),
         )
 
     def counts_by_kind(self, day_key: DayKey) -> dict[QuestionKind, int]:
@@ -247,14 +274,98 @@ class PracticeService:
     def due_reviews(
         self, day_key: DayKey | None = None, limit: int = 50
     ) -> list[schemas.ReviewItemOut]:
-        raise NotImplementedError("practice.due_reviews: M2")
+        """Items with due_day <= day_key (default today): due_day asc, lapses desc, id asc.
+        `limit` floors at 1 and is capped at 500."""
+        day_key = day_key or _today()
+        stmt = (
+            select(ReviewItem)
+            .where(ReviewItem.due_day <= day_key)
+            .order_by(ReviewItem.due_day, ReviewItem.lapses.desc(), ReviewItem.id)
+            .limit(max(1, min(limit, MAX_DUE_LIMIT)))
+        )
+        return [schemas.ReviewItemOut.model_validate(r) for r in self.session.scalars(stmt)]
+
+    def due_count(self, day_key: DayKey | None = None) -> int:
+        day_key = day_key or _today()
+        return self._count(ReviewItem.due_day <= day_key)
+
+    def queue_summary(self) -> schemas.ReviewQueueSummary:
+        today = _today()
+        return schemas.ReviewQueueSummary(
+            due_today=self._count(ReviewItem.due_day <= today),
+            due_tomorrow=self._count(ReviewItem.due_day == shift_day(today, 1)),
+            total_items=self._count(),
+            reviewed_today=self._count(ReviewItem.last_reviewed_day == today),
+        )
 
     def review(self, item_id: int, data: schemas.ReviewRequest) -> schemas.ReviewItemOut:
-        """Publishes ReviewItemReviewed."""
-        raise NotImplementedError("practice.review: M2")
+        """SM-2 update. Early review is allowed. Publishes ReviewItemReviewed after commit."""
+        item = self._get_item(item_id)
+        today = _today()
+        q = _QUALITY[data.result]
+        item.ease = max(MIN_EASE, item.ease + 0.1 - (5 - q) * (0.08 + (5 - q) * 0.02))
+        if q < 3:
+            item.reps = 0
+            item.interval_days = 1
+            item.lapses += 1
+        else:
+            item.reps += 1
+            if item.reps == 1:
+                item.interval_days = 1
+            elif item.reps == 2:
+                item.interval_days = 6
+            else:
+                item.interval_days = max(1, round(item.interval_days * item.ease))
+        item.due_day = shift_day(today, item.interval_days)
+        item.last_result = data.result
+        item.last_reviewed_day = today
+        item.updated_at = now_utc()
+        self.session.add(
+            ReviewLog(
+                review_item_id=item.id,
+                question_id=item.question_id,
+                result=data.result,
+                time_minutes=data.time_minutes,
+                note=data.note,
+                ease_after=item.ease,
+                interval_after=item.interval_days,
+                day_key=today,
+                created_at=now_utc(),
+            )
+        )
+        self.session.commit()
+        out = schemas.ReviewItemOut.model_validate(item)
+        bus.publish(
+            ReviewItemReviewed(
+                review_item_id=item.id,
+                question_id=item.question_id,
+                result=data.result,
+                next_due_day=item.due_day,
+                day_key=today,
+            )
+        )
+        return out
 
     def enqueue(self, question_id: int) -> schemas.ReviewItemOut:
-        raise NotImplementedError("practice.enqueue: M2")
+        """Manual add for any outcome. Idempotent: an existing item is returned unchanged."""
+        return self.enqueue_with_flag(question_id)[0]
+
+    def enqueue_with_flag(self, question_id: int) -> tuple[schemas.ReviewItemOut, bool]:
+        """Like `enqueue` but also says whether the item was newly created."""
+        question = self._get(question_id)
+        created = question.review_item is None
+        if created:
+            self._create_item(question)
+            self.session.commit()
+        assert question.review_item is not None
+        return schemas.ReviewItemOut.model_validate(question.review_item), created
+
+    def dequeue(self, item_id: int) -> None:
+        """Delete the item ("I know this now") and clear Question.review_item_id."""
+        item = self._get_item(item_id)
+        item.question.review_item_id = None
+        self.session.delete(item)
+        self.session.commit()
 
     # --- internals -----------------------------------------------------------------
     def _get(self, question_id: int) -> Question:
@@ -262,6 +373,31 @@ class PracticeService:
         if row is None:
             raise QuestionNotFoundError(question_id)
         return row
+
+    def _get_item(self, item_id: int) -> ReviewItem:
+        item = self.session.get(ReviewItem, item_id)
+        if item is None:
+            raise ReviewItemNotFoundError(item_id)
+        return item
+
+    def _count(self, *criteria: Any) -> int:
+        stmt = select(func.count()).select_from(ReviewItem).where(*criteria)
+        return int(self.session.scalar(stmt) or 0)
+
+    def _create_item(self, question: Question) -> ReviewItem:
+        """Attach a fresh item (due the day after the question's day) and sync review_item_id.
+        Does not commit."""
+        item = ReviewItem(
+            ease=START_EASE,
+            interval_days=1,
+            due_day=shift_day(question.day_key, 1),
+            reps=0,
+            lapses=0,
+        )
+        question.review_item = item
+        self.session.flush()
+        question.review_item_id = item.id
+        return item
 
     @staticmethod
     def _payload(data: schemas.QuestionCreate, logged_at: datetime) -> dict[str, Any]:

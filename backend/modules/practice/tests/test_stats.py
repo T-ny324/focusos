@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.core.types import QuestionKind, QuestionOutcome, ReviewResult
+from backend.core.types import QuestionKind, QuestionOutcome
 from backend.modules.practice import schemas
 from backend.modules.practice.service import PracticeService
 from backend.modules.practice.tests.conftest import NOW, LogFn, at
@@ -225,15 +225,6 @@ def test_trend_endpoint(client: TestClient, frozen_now: datetime) -> None:
 # --- M2 stubs / status --------------------------------------------------------------------
 
 
-def test_m2_methods_raise_not_implemented(svc: PracticeService) -> None:
-    with pytest.raises(NotImplementedError, match="M2"):
-        svc.due_reviews()
-    with pytest.raises(NotImplementedError, match="M2"):
-        svc.review(1, schemas.ReviewRequest(result=ReviewResult.GOOD))
-    with pytest.raises(NotImplementedError, match="M2"):
-        svc.enqueue(1)
-
-
 def test_status_reports_implemented(client: TestClient) -> None:
     assert client.get("/api/practice/_status").json() == {
         "module": "practice",
@@ -242,4 +233,3 @@ def test_status_reports_implemented(client: TestClient) -> None:
     }
     mods = {m["name"]: m for m in client.get("/api/modules").json()}
     assert mods["practice"]["implemented"] is True
-    assert client.get("/api/practice/reviews/due").status_code == 404  # M2, not mounted
