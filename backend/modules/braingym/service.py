@@ -267,6 +267,27 @@ class BraingymService:
 
     # --- cross-module read --------------------------------------------------
 
+    def minutes_by_track(self, start: DayKey, end: DayKey) -> dict[str, int]:
+        """{"chess": minutes, "cube": minutes} over an inclusive day-key range (zeros omitted).
+        Cube minutes = round-half-up(sum of solve time_ms / 60000). Used by the planner."""
+        chess = self.session.scalar(
+            select(func.coalesce(func.sum(ChessEntry.minutes), 0)).where(
+                ChessEntry.day_key >= start, ChessEntry.day_key <= end
+            )
+        )
+        solve_ms = self.session.scalar(
+            select(func.coalesce(func.sum(CubeSolve.time_ms), 0)).where(
+                CubeSolve.day_key >= start, CubeSolve.day_key <= end
+            )
+        )
+        out: dict[str, int] = {}
+        if chess:
+            out["chess"] = int(chess)
+        cube = (int(solve_ms or 0) + 30000) // 60000
+        if cube:
+            out["cube"] = cube
+        return out
+
     def minutes_on_day(self, day_key: DayKey) -> int:
         """Chess minutes that day + round(solve time / 60000): a solve's time counts as practice."""
         chess = self.session.scalar(

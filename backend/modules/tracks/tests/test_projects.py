@@ -225,3 +225,23 @@ def test_api_log_on_done_project_is_409(client: TestClient) -> None:
     assert r.status_code == 409
     assert client.get("/api/tracks/projects").json() == []
     assert len(client.get("/api/tracks/projects?include_done=true").json()) == 1
+
+
+def test_log_minutes_by_track_sums_curriculum_and_project_logs(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both log tables feed the planner's weekly 'done' minutes, grouped by track."""
+    svc = TracksService(db)
+    _track(svc, "fpga")
+    _track(svc, "quantum")
+    item = svc.create_item(schemas.CurriculumItemCreate(track_key="fpga", title="m")).id
+    pid = _project(svc, track="fpga")
+    qid = _project(svc, name="Q", track="quantum")
+    monkeypatch.setattr(service_mod, "today_key", lambda: "2026-10-21")  # Wed
+    svc.set_progress(item, schemas.CurriculumProgress(progress_pct=10, minutes_added=30))
+    _log(svc, pid, 15)
+    _log(svc, qid, 20)
+    monkeypatch.setattr(service_mod, "today_key", lambda: "2026-10-14")  # previous week
+    _log(svc, pid, 100)
+    assert svc.log_minutes_by_track("2026-10-19", "2026-10-25") == {"fpga": 45, "quantum": 20}
+    assert svc.log_minutes_by_track("2026-10-26", "2026-11-01") == {}

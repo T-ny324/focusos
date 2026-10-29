@@ -357,6 +357,29 @@ class TracksService:
         ).all()
         return [schemas.ProjectLogOut.model_validate(r) for r in rows]
 
+    def log_minutes_by_track(self, start: str, end: str) -> dict[TrackKey, int]:
+        """Curriculum + project log minutes per track over an inclusive day-key range (two
+        queries). Tracks with no logged minutes are absent. Used by the planner's weekly deficit."""
+        totals: dict[TrackKey, int] = {}
+        cur_rows = self.session.execute(
+            select(CurriculumItem.track_key, func.sum(CurriculumProgressLog.minutes_added))
+            .select_from(CurriculumProgressLog)
+            .join(CurriculumItem, CurriculumItem.id == CurriculumProgressLog.item_id)
+            .where(CurriculumProgressLog.day_key >= start, CurriculumProgressLog.day_key <= end)
+            .group_by(CurriculumItem.track_key)
+        ).all()
+        proj_rows = self.session.execute(
+            select(Project.track_key, func.sum(ProjectLogEntry.minutes))
+            .select_from(ProjectLogEntry)
+            .join(Project, Project.id == ProjectLogEntry.project_id)
+            .where(ProjectLogEntry.day_key >= start, ProjectLogEntry.day_key <= end)
+            .group_by(Project.track_key)
+        ).all()
+        for key, minutes in [*cur_rows, *proj_rows]:
+            if minutes:
+                totals[key] = totals.get(key, 0) + int(minutes)
+        return totals
+
     def minutes_on_day(self, track_key: TrackKey, day_key: str) -> int:
         """Curriculum log minutes plus project log minutes for the track on that day."""
         cur = self.session.scalar(

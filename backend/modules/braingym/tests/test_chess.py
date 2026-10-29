@@ -126,6 +126,17 @@ def test_minutes_on_day(svc: BraingymService, set_now: SetNow) -> None:
     assert svc.minutes_on_day("2026-01-01") == 0
 
 
+def test_minutes_by_track(svc: BraingymService, set_now: SetNow) -> None:
+    set_now(NOW)
+    _chess(svc, minutes=20)
+    svc.log_solve(schemas.SolveCreate(time_ms=150_000))
+    svc.log_solve(schemas.SolveCreate(time_ms=60_000))  # 3.5 min → 4
+    set_now(NOW + timedelta(days=1))
+    _chess(svc, minutes=7)
+    assert svc.minutes_by_track(DAY, "2026-10-27") == {"chess": 27, "cube": 4}
+    assert svc.minutes_by_track("2026-01-01", "2026-01-07") == {}
+
+
 def test_chess_api_status_codes(client: TestClient) -> None:
     assert client.post("/api/braingym/chess", json={"kind": "game"}).status_code == 422
     assert client.post("/api/braingym/chess", json={"kind": "nope"}).status_code == 422
