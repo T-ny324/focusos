@@ -707,11 +707,6 @@ def test_completion_stats_maths(svc: PlannerService, seeded: Session) -> None:
 # --- M2 ------------------------------------------------------------------------------------
 
 
-def test_generate_draft_is_m2(svc: PlannerService) -> None:
-    with pytest.raises(NotImplementedError, match="M2"):
-        svc.generate_draft(schemas.GenerateRequest())
-
-
 # --- review fixes (M1) ---------------------------------------------------------------------
 
 

@@ -37,6 +37,8 @@ from backend.core.clock import (
     parse_day_key,
     rollover_hour,
     today_key,
+    week_bounds,
+    week_key_for,
     weekday,
 )
 from backend.core.db import session_factory
@@ -59,10 +61,21 @@ from backend.core.types import (
     SessionOutcome,
     SessionState,
 )
+from backend.modules.applications.service import ApplicationsService
 from backend.modules.habits.service import HabitsService
 from backend.modules.planner import schemas
+from backend.modules.planner.draft import (
+    DEFAULT_PRESETS,
+    Deadline,
+    DraftInput,
+    PresetLength,
+    ReviewGroup,
+    TrackInfo,
+    build_draft,
+)
 from backend.modules.planner.models import Plan, PlanBlock
 from backend.modules.practice.service import PracticeService
+from backend.modules.profile.service import ProfileService
 from backend.modules.sessions.schemas import SessionStart, TimerPreset
 from backend.modules.sessions.service import (
     SessionNotFoundError,
@@ -82,6 +95,7 @@ DEFAULT_MVD: dict[str, Any] = {
 TERMINAL_STATUSES: frozenset[BlockStatus] = frozenset(
     {BlockStatus.DONE, BlockStatus.PARTIAL, BlockStatus.SKIPPED}
 )
+DEADLINE_HORIZON_DAYS = 7
 DROPPABLE_STATUSES: frozenset[BlockStatus] = frozenset({BlockStatus.PLANNED})
 """Only untouched blocks may be dropped by the editor: a skip is evidence and stays on record."""
 
@@ -169,6 +183,13 @@ def _block_calendar_date(day: date, start: time) -> date:
 def _as_int(value: Any, default: int = 0) -> int:
     try:
         return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _as_float(value: Any, default: float) -> float:
+    try:
+        return float(value)
     except (TypeError, ValueError):
         return default
 
@@ -645,7 +666,108 @@ class PlannerService:
     def generate_draft(self, data: schemas.GenerateRequest) -> schemas.PlanOut:
         """Rule-based draft: tier weights × weekly-target deficit, due reviews, deadlines, budget,
         best focus hours for Tier 1, protected Tier 3 minutes. Source = RULE, status = DRAFT."""
-        raise NotImplementedError("planner.generate_draft: M2")
+        day = self._resolve_day(data.day_key)
+        prefs = PrefsService(self.session)
+        budget = (
+            data.available_minutes
+            if data.available_minutes is not None
+            else prefs.budget_minutes(weekday(day))
+        )
+        if budget < 0:
+            raise ValueError("available_minutes must not be negative")
+        window = prefs.get("plan_window", {})
+        window = window if isinstance(window, dict) else {}
+        window_start = data.window_start or time.fromisoformat(str(window.get("start", "09:00")))
+        window_end = data.window_end or time.fromisoformat(str(window.get("end", "23:00")))
+        if window_end <= window_start:
+            raise ValueError("window_end must be after window_start")
+
+        plan = self._plan_for_day(day)
+        if plan is not None:
+            self._reconcile(plan)
+            if any(b.status != BlockStatus.PLANNED for b in plan.blocks):
+                raise BlockStateError(f"the plan for {day} is in progress; edit it instead")
+            if not data.replace:
+                raise BlockStateError(
+                    f"a plan for {day} already exists; pass replace=true to regenerate it"
+                )
+
+        blocks = build_draft(self._draft_input(day, budget, window_start, window_end, data.top3))
+        return self.save_plan(
+            schemas.PlanSave(
+                day_key=day,
+                blocks=blocks,
+                available_minutes=budget,
+                source=PlanSource.RULE,
+            )
+        )
+
+    def _draft_input(
+        self, day: DayKey, budget: int, window_start: time, window_end: time, top3: list[str]
+    ) -> DraftInput:
+        prefs = PrefsService(self.session)
+        week_start, _ = week_bounds(week_key_for(day))
+        done = {
+            m.track_key: m.minutes for m in SessionsService(self.session).by_track(week_start, day)
+        }
+        presets = dict(DEFAULT_PRESETS)
+        raw_presets = prefs.get("presets", {})
+        if isinstance(raw_presets, dict):
+            for kind in PresetKind:
+                value = raw_presets.get(kind.value)
+                if isinstance(value, dict):
+                    base = DEFAULT_PRESETS[kind]
+                    presets[kind] = PresetLength(
+                        _as_int(value.get("work"), base.work) or base.work,
+                        _as_int(value.get("break"), base.rest),
+                    )
+        tracks = [
+            TrackInfo(
+                key=t.key,
+                name=t.name,
+                tier=t.tier,
+                weight=t.weight,
+                weekly_target=t.weekly_target_minutes,
+                preset=t.default_preset,
+                done_minutes=done.get(t.key, 0),
+            )
+            for t in TracksService(self.session).list_tracks()
+        ]
+        practice = PracticeService(self.session)
+        by_kind: dict[str, list[int]] = {}
+        for item in practice.due_reviews(day, 500):
+            by_kind.setdefault(item.question.kind.value, []).append(item.id)
+        mvd = prefs.get(MVD_PREF, DEFAULT_MVD)
+        questions = mvd.get("questions", {}) if isinstance(mvd, dict) else {}
+        raw_weights = prefs.get("tier_weights", {})
+        weights = {1: 1.0, 2: 0.5, 3: 0.2}
+        if isinstance(raw_weights, dict):
+            for tier in weights:
+                weights[tier] = _as_float(raw_weights.get(str(tier)), weights[tier])
+        applications = ApplicationsService(self.session)
+        hours = ProfileService(self.session).best_hours()
+        return DraftInput(
+            day_key=day,
+            budget=budget,
+            window_start=window_start,
+            window_end=window_end,
+            tracks=tracks,
+            presets=presets,
+            reviews=[ReviewGroup(kind, tuple(ids)) for kind, ids in by_kind.items()],
+            mvd_questions={str(k): _as_int(v) for k, v in questions.items()},
+            sent_today=applications.sent_count(day),
+            applications_per_day=_as_int(prefs.get("applications_per_day", 1), 1),
+            deadlines=[
+                Deadline(a.company, a.role, a.deadline)
+                for a in applications.deadlines(DEADLINE_HORIZON_DAYS)
+                if a.deadline is not None
+            ],
+            tier_weights=weights,
+            tier3_protected_minutes=_as_int(prefs.get("tier3_protected_minutes", 20), 20),
+            top3=list(top3),
+            best_hours=list(hours.hours),
+            best_hours_confidence=hours.confidence,
+        )
 
 
 # --- events -----------------------------------------------------------------------

@@ -139,3 +139,4 @@ class GenerateRequest(BaseModel):
     window_start: time | None = None
     window_end: time | None = None
     top3: list[str] = Field(default_factory=list)
+    replace: bool = False

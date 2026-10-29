@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Response
 
 from backend.core.clock import DayKey, shift_day, today_key
 from backend.core.db import SessionDep
@@ -124,5 +124,16 @@ def completion_stats(
         return PlannerService(session).completion_stats(start_key, end_key)
 
 
-# M2 (not mounted yet):
-#   POST /generate                   GenerateRequest -> PlanOut (draft)
+@router.post("/generate", response_model=schemas.PlanOut, status_code=201)
+def generate_draft(
+    body: schemas.GenerateRequest, response: Response, session: SessionDep
+) -> schemas.PlanOut:
+    """Rule-based draft for the day. 201 for a new plan, 200 when `replace` regenerated one;
+    409 when a plan exists (without `replace`) or the day is in progress; 422 bad window."""
+    with _http_errors():
+        service = PlannerService(session)
+        existed = service.get_plan(body.day_key) is not None
+        plan = service.generate_draft(body)
+        if existed:
+            response.status_code = 200
+        return plan

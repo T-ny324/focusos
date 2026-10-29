@@ -176,7 +176,3 @@ def test_stats_endpoint_defaults_to_the_last_week(client: TestClient, clock: Fak
         "/api/planner/stats", params={"start": "2026-10-25", "end": "2026-10-25"}
     ).json()
     assert yesterday["planned"] == 0 and yesterday["completion_rate"] == 0.0
-
-
-def test_generate_is_not_mounted(client: TestClient) -> None:
-    assert client.post("/api/planner/generate", json={}).status_code in (404, 405)
