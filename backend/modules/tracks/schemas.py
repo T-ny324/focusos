@@ -123,7 +123,7 @@ class ProjectUpdate(BaseModel):
 
 class ProjectLogCreate(BaseModel):
     text: str = Field(min_length=1)
-    minutes: int = Field(default=0, ge=0)
+    minutes: int = Field(default=0, ge=0, le=1440)
 
 
 class ProjectLogOut(BaseModel):

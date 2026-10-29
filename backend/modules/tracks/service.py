@@ -42,6 +42,17 @@ class ProjectNotFoundError(LookupError):
     pass
 
 
+_REQUIRED_PROJECT_TEXT = frozenset({"name", "goal"})
+_CLEARABLE_PROJECT_TEXT = frozenset({"next_action", "blockers"})
+
+
+class ProjectLogEntryNotFoundError(LookupError):
+    """The entry does not exist or belongs to another project. The router maps it to 404."""
+
+    def __init__(self, project_id: int, entry_id: int) -> None:
+        super().__init__(f"log entry {entry_id} not found in project {project_id}")
+
+
 class TracksService:
     def __init__(self, session: Session) -> None:
         self.session = session
@@ -294,22 +305,34 @@ class TracksService:
         return self._project_out(self._get_project(project_id))
 
     def create_project(self, data: schemas.ProjectCreate) -> schemas.ProjectOut:
+        """Strings stripped; blank name/goal -> ValueError; blank next_action/blockers -> None."""
         self.get_track(data.track_key)
+        values = data.model_dump()
+        for field in ("name", "goal", "next_action", "blockers"):
+            value = values[field]
+            if isinstance(value, str):
+                value = value.strip()
+                if field in _REQUIRED_PROJECT_TEXT and not value:
+                    raise ValueError(f"project {field} may not be blank")
+                values[field] = value or None if field in _CLEARABLE_PROJECT_TEXT else value
         now = now_utc()
-        project = Project(**data.model_dump(), created_at=now, updated_at=now)
+        project = Project(**values, created_at=now, updated_at=now)
         self.session.add(project)
         self.session.commit()
         return self._project_out(project)
 
     def update_project(self, project_id: int, data: schemas.ProjectUpdate) -> schemas.ProjectOut:
-        """Partial: only non-None fields change, strings are stripped, blank name -> ValueError."""
+        """Partial: only non-None fields change, strings are stripped, blank name/goal ->
+        ValueError, `""` for next_action/blockers clears the field to None."""
         project = self._get_project(project_id)
         changes = {k: v for k, v in data.model_dump().items() if v is not None}
         for field, value in changes.items():
             if isinstance(value, str):
                 value = value.strip()
-                if field == "name" and not value:
-                    raise ValueError("project name may not be blank")
+                if field in _REQUIRED_PROJECT_TEXT and not value:
+                    raise ValueError(f"project {field} may not be blank")
+                if field in _CLEARABLE_PROJECT_TEXT and not value:
+                    value = None
             setattr(project, field, value)
         project.updated_at = now_utc()
         self.session.commit()
@@ -317,6 +340,15 @@ class TracksService:
 
     def delete_project(self, project_id: int) -> None:
         self.session.delete(self._get_project(project_id))
+        self.session.commit()
+
+    def delete_entry(self, project_id: int, entry_id: int) -> None:
+        """Delete one log entry. An entry of another project raises ProjectLogEntryNotFoundError.
+        Aggregates (total_minutes, minutes_this_week) are computed on read, so they drop at once."""
+        entry = self.session.get(ProjectLogEntry, entry_id)
+        if entry is None or entry.project_id != project_id:
+            raise ProjectLogEntryNotFoundError(project_id, entry_id)
+        self.session.delete(entry)
         self.session.commit()
 
     def log_entry(self, project_id: int, data: schemas.ProjectLogCreate) -> schemas.ProjectLogOut:

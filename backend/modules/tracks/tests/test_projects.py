@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from backend.core.clock import day_key_for
 from backend.core.domain_events import ProjectLogged
 from backend.core.events import bus
 from backend.core.types import ProjectStatus
@@ -16,6 +17,7 @@ from backend.modules.tracks import schemas
 from backend.modules.tracks import service as service_mod
 from backend.modules.tracks.models import ProjectLogEntry
 from backend.modules.tracks.service import (
+    ProjectLogEntryNotFoundError,
     ProjectNotFoundError,
     TrackNotFoundError,
     TracksService,
@@ -173,6 +175,77 @@ def test_progress_summary_and_minutes_on_day_include_projects(
     assert svc.minutes_on_day("fpga", "2026-10-01") == 0
 
 
+def test_create_strips_and_rejects_blank(db: Session) -> None:
+    svc = TracksService(db)
+    _track(svc)
+    out = svc.create_project(
+        schemas.ProjectCreate(
+            track_key="fpga", name="  UART ", goal=" ship ", next_action="  ", blockers=" wait "
+        )
+    )
+    assert (out.name, out.goal, out.next_action, out.blockers) == ("UART", "ship", None, "wait")
+    for bad in ({"name": "   "}, {"goal": "  "}):
+        with pytest.raises(ValueError):
+            _project(svc, **bad)
+
+
+def test_update_empty_string_clears_next_action_and_blockers(db: Session) -> None:
+    svc = TracksService(db)
+    _track(svc)
+    pid = _project(svc, next_action="sim", blockers="clock")
+    out = svc.update_project(pid, schemas.ProjectUpdate(next_action="", blockers=" "))
+    assert out.next_action is None and out.blockers is None
+    out = svc.update_project(pid, schemas.ProjectUpdate(name="N"))
+    assert out.next_action is None
+    with pytest.raises(ValueError):
+        svc.update_project(pid, schemas.ProjectUpdate(goal=" "))
+
+
+def test_delete_entry(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    svc = TracksService(db)
+    _track(svc)
+    pid = _project(svc)
+    other = _project(svc, "other")
+    monkeypatch.setattr(service_mod, "today_key", lambda: "2026-10-21")
+    _log(svc, pid, 20)
+    _log(svc, other, 5)
+    first = svc.list_entries(pid)[0]
+    foreign = svc.list_entries(other)[0]
+    with pytest.raises(ProjectLogEntryNotFoundError):
+        svc.delete_entry(pid, foreign.id)
+    with pytest.raises(ProjectNotFoundError):
+        svc.list_entries(999)
+    assert svc.get_project(pid).total_minutes == 20
+    svc.delete_entry(pid, first.id)
+    assert svc.get_project(pid).total_minutes == 0
+    assert svc.list_entries(pid) == []
+    row = next(r for r in svc.progress_summary() if r.track_key == "fpga")
+    assert row.minutes_this_week == 5
+    with pytest.raises(ProjectLogEntryNotFoundError):
+        svc.delete_entry(pid, first.id)
+
+
+def test_minutes_this_week_sunday_monday_boundary(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    svc = TracksService(db)
+    _track(svc)
+    pid = _project(svc)
+    monkeypatch.setattr(service_mod, "today_key", lambda: "2026-10-25")  # Sunday
+    _log(svc, pid, 11)
+    monkeypatch.setattr(service_mod, "today_key", lambda: "2026-10-26")  # Monday
+    _log(svc, pid, 22)
+    # 02:00 London on Monday 26th is still logical Sunday the 25th -> previous week.
+    early = datetime(2026, 10, 26, 2, 0, tzinfo=UTC)
+    assert day_key_for(early) == "2026-10-25"
+    monkeypatch.setattr(service_mod, "today_key", lambda: day_key_for(early))
+    _log(svc, pid, 33)
+    monkeypatch.setattr(service_mod, "today_key", lambda: "2026-10-27")  # Tuesday
+    row = next(r for r in svc.progress_summary() if r.track_key == "fpga")
+    assert row.minutes_this_week == 22
+    assert svc.get_project(pid).total_minutes == 66
+
+
 # --- API ----------------------------------------------------------------------
 
 
@@ -245,3 +318,42 @@ def test_log_minutes_by_track_sums_curriculum_and_project_logs(
     _log(svc, pid, 100)
     assert svc.log_minutes_by_track("2026-10-19", "2026-10-25") == {"fpga": 45, "quantum": 20}
     assert svc.log_minutes_by_track("2026-10-26", "2026-11-01") == {}
+
+
+def test_api_delete_entry(client: TestClient) -> None:
+    p = _api_project(client)
+    q = _api_project(client, name="other")
+    e1 = client.post(
+        f"/api/tracks/projects/{p['id']}/log", json={"text": "a", "minutes": 30}
+    ).json()
+    e2 = client.post(f"/api/tracks/projects/{q['id']}/log", json={"text": "b", "minutes": 5}).json()
+    base = f"/api/tracks/projects/{p['id']}/log"
+    assert client.delete(f"{base}/{e2['id']}").status_code == 404  # foreign entry
+    assert client.delete(f"/api/tracks/projects/999/log/{e1['id']}").status_code == 404
+    assert client.get(f"/api/tracks/projects/{p['id']}").json()["total_minutes"] == 30
+    assert client.delete(f"{base}/{e1['id']}").status_code == 204
+    assert client.get(f"/api/tracks/projects/{p['id']}").json()["total_minutes"] == 0
+    assert client.delete(f"{base}/{e1['id']}").status_code == 404
+    assert client.get(f"/api/tracks/projects/{q['id']}").json()["total_minutes"] == 5
+
+
+def test_api_log_minutes_capped_at_1440(client: TestClient) -> None:
+    p = _api_project(client)
+    url = f"/api/tracks/projects/{p['id']}/log"
+    assert client.post(url, json={"text": "a", "minutes": 1441}).status_code == 422
+    assert client.post(url, json={"text": "a", "minutes": 1440}).status_code == 201
+
+
+def test_api_create_blank_422_and_clear_with_empty_string(client: TestClient) -> None:
+    body = {"track_key": "fpga", "goal": "g"}
+    assert client.post("/api/tracks/projects", json={**body, "name": "  "}).status_code == 422
+    assert (
+        client.post(
+            "/api/tracks/projects", json={"track_key": "fpga", "name": "n", "goal": " "}
+        ).status_code
+        == 422
+    )
+    p = _api_project(client, next_action="sim", blockers="clock")
+    r = client.patch(f"/api/tracks/projects/{p['id']}", json={"next_action": "", "blockers": ""})
+    assert r.status_code == 200
+    assert r.json()["next_action"] is None and r.json()["blockers"] is None

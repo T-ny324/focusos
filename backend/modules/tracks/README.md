@@ -8,7 +8,8 @@ track), and engineering projects with work logs (M2).
 - `service.TracksService(session)`; errors `service.TrackNotFoundError`, `service.TrackAlreadyExistsError`,
   `service.CurriculumItemNotFoundError`, `service.ProjectNotFoundError`.
 - `schemas.*` (`TrackCreate/Update/Out`, `CurriculumItemCreate/Update/Out`, `CurriculumProgress`,
-  `TrackProgress`; `ProjectCreate/Update/Out`, `ProjectLogCreate/Out`).
+  `TrackProgress`; `ProjectCreate/Update/Out`, `ProjectLogCreate/Out`); `service.ProjectLogEntryNotFoundError` (entry missing or
+  belonging to another project; router -> 404). `ProjectLogCreate.minutes` is 0-1440.
 - Seed: `tracks.items[]` in `seed/tracks.yaml` (matched by `key`). No curriculum items are seeded — Tony adds
   course modules in the UI.
 
@@ -35,12 +36,13 @@ track), and engineering projects with work logs (M2).
 | POST | `/items/{id}/progress` | M1 | `CurriculumProgress` → `CurriculumItemOut` · 404 |
 | GET | `/progress` | M1 | `list[TrackProgress]`, one per active track in seeded order |
 | GET | `/projects?track_key=&include_done=` | M2 | `list[ProjectOut]` · 404 unknown track |
-| POST | `/projects` | M2 | `ProjectCreate` → 201 · 404 unknown track |
+| POST | `/projects` | M2 | `ProjectCreate` → 201 · 404 unknown track · 422 blank name/goal |
 | GET | `/projects/{id}` | M2 | 404 |
-| PATCH | `/projects/{id}` | M2 | partial · 404 · 422 blank name |
+| PATCH | `/projects/{id}` | M2 | partial · 404 · 422 blank name/goal |
 | DELETE | `/projects/{id}` | M2 | 204 (entries cascade) · 404 |
 | POST | `/projects/{id}/log` | M2 | `ProjectLogCreate` → 201 · 404 · 409 project is done |
 | GET | `/projects/{id}/log?limit=` | M2 | newest first (default 50) · 404 |
+| DELETE | `/projects/{id}/log/{entry_id}` | M2 | 204 · 404 unknown project, unknown entry, or entry of another project |
 
 ## Rules
 - `set_progress(item_id, CurriculumProgress)`: `progress_pct` **replaces** the current value; `minutes_added`
@@ -57,8 +59,14 @@ track), and engineering projects with work logs (M2).
 - `list_projects`: ordered active, paused, done then `updated_at` desc; done hidden unless
   `include_done`; unknown `track_key` → `TrackNotFoundError`. `total_minutes` / `last_entry_at` come from one
   aggregate join (no N+1).
-- `update_project`: only non-None fields change, strings stripped, blank `name` → `ValueError` (422);
-  bumps `updated_at`. `delete_project` cascades entries. Unknown id → `ProjectNotFoundError`.
+- `create_project` / `update_project`: strings are stripped; a blank `name` or `goal` -> `ValueError` (422) on
+  both. `next_action` / `blockers`: on create a blank value is stored as `null`; on update `""` means
+  "clear to `null`" (stored and returned as `null`; omitted/`null` leaves the field alone) — same convention as the
+  applications module. Update only changes non-None fields and bumps `updated_at`. `delete_project` cascades
+  entries. Unknown id -> `ProjectNotFoundError`.
+- `delete_entry(project_id, entry_id)`: removes one entry; an unknown entry or one belonging to a different
+  project raises `ProjectLogEntryNotFoundError` (404). Does not touch `updated_at`; `total_minutes` and
+  `minutes_this_week` are computed on read so they drop immediately. No event.
 - `log_entry`: `day_key = today_key()`, bumps project `updated_at`; a `done` project raises
   `ValueError("project is done")` (API: 409). `list_entries(project_id, limit=50)` newest first.
 - `minutes_on_day(track_key, day_key)`: curriculum + project log minutes for that day.

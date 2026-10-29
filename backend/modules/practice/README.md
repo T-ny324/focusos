@@ -77,11 +77,13 @@ interval_after, day_key, created_at — one row per `review()` call.
 - **enqueue(question_id)**: manual add for any outcome, idempotent (existing item returned unchanged).
   **dequeue(item_id)** deletes the item and clears `Question.review_item_id`.
 - **due_reviews(day_key, limit)**: `due_day <= day_key` (default today), ordered due_day asc, lapses desc,
-  id asc; limit floors at 1, capped at 500. `due_count` is an unlimited COUNT and feeds
-  `today().due_reviews`. `queue_summary()`: due_today, due_tomorrow, total_items, reviewed_today.
+  id asc; limit floors at 1, capped at 500; the question is eager-loaded (`selectinload`), so a list costs a bounded
+  number of statements (no N+1). `due_count` is an unlimited COUNT and feeds
+  `today().due_reviews`. `queue_summary()`: due_today, due_tomorrow, total_items, reviewed_today (logical day, 04:00 rollover).
 - **review(item_id, ReviewRequest)** — SM-2, quality again/hard/good/easy = 1/3/4/5.
-  ease' = max(1.3, ease + 0.1 - (5-q)(0.08 + (5-q)0.02)). q < 3: reps = 0, interval = 1, lapses += 1.
-  Otherwise reps += 1; interval = 1 (reps 1), 6 (reps 2), else max(1, round(previous interval x ease')).
+  q < 3 (again): ease is **unchanged** (standard SM-2), reps = 0, interval = 1, lapses += 1.
+  Otherwise ease' = max(1.3, ease + 0.1 - (5-q)(0.08 + (5-q)0.02)) rounded to 2 dp (stored and returned
+  rounded, so `1.4000000000000001` never appears), reps += 1; interval = 1 (reps 1), 6 (reps 2), else max(1, round(previous interval x ease')).
   due_day = today + interval; last_result/last_reviewed_day/updated_at set; a `ReviewLog` row is written;
   commit, then `ReviewItemReviewed` is published. Early review (not yet due) is allowed.
 

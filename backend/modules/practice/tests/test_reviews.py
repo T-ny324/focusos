@@ -1,10 +1,11 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import event, select
+from sqlalchemy.orm import Session
 
 from backend.core.domain_events import ReviewItemReviewed
 from backend.core.events import bus
@@ -80,7 +81,7 @@ def test_dequeue(svc: PracticeService, log: LogFn) -> None:
 
 
 def test_sm2_each_result(svc: PracticeService, log: LogFn, frozen_now: datetime) -> None:
-    expected = {R.AGAIN: 1.96, R.HARD: 2.36, R.GOOD: 2.5, R.EASY: 2.6}
+    expected = {R.AGAIN: 2.5, R.HARD: 2.36, R.GOOD: 2.5, R.EASY: 2.6}
     for result, ease in expected.items():
         q = failed(log)
         assert q.review_item_id is not None
@@ -106,17 +107,102 @@ def test_sm2_progression_and_lapse(svc: PracticeService, log: LogFn, frozen_now:
     assert out.interval_days == 15 and out.reps == 3  # round(6 * 2.5)
     out = rev(svc, iid, R.AGAIN)
     assert (out.reps, out.interval_days, out.lapses) == (0, 1, 1)
-    assert out.ease == pytest.approx(1.96)
+    assert out.ease == 2.5  # again leaves ease untouched
     assert rev(svc, iid, R.GOOD).interval_days == 1  # reps restarts
 
 
 def test_ease_floor(svc: PracticeService, log: LogFn, frozen_now: datetime) -> None:
     q = failed(log)
     assert q.review_item_id is not None
-    for _ in range(6):
+    for _ in range(12):
+        out = rev(svc, q.review_item_id, R.HARD)
+    assert out.ease == 1.3
+    for _ in range(3):
         out = rev(svc, q.review_item_id, R.AGAIN)
     assert out.ease == 1.3
-    assert out.lapses == 6
+    assert out.lapses == 3
+
+
+def test_ease_rounded_to_two_dp(svc: PracticeService, log: LogFn, frozen_now: datetime) -> None:
+    q = failed(log)
+    assert q.review_item_id is not None
+    seen = [rev(svc, q.review_item_id, R.HARD).ease for _ in range(9)]
+    assert all(e == round(e, 2) for e in seen)
+    assert 1.38 in seen and seen[-1] == 1.3
+
+
+def test_again_keeps_ease_resets_interval_counts_lapse(
+    svc: PracticeService, log: LogFn, frozen_now: datetime
+) -> None:
+    q = failed(log)
+    assert q.review_item_id is not None
+    for _ in range(3):
+        rev(svc, q.review_item_id, R.GOOD)
+    out = rev(svc, q.review_item_id, R.AGAIN)
+    assert (out.ease, out.interval_days, out.reps, out.lapses) == (2.5, 1, 0, 1)
+
+
+def test_early_review(svc: PracticeService, log: LogFn, frozen_now: datetime) -> None:
+    q = failed(log)
+    assert q.review_item_id is not None
+    item = svc.session.get(ReviewItem, q.review_item_id)
+    assert item is not None
+    item.due_day = "2026-11-01"  # due in 6 days
+    item.reps = 2
+    item.interval_days = 6
+    svc.session.commit()
+    out = rev(svc, q.review_item_id, R.GOOD)
+    assert out.last_reviewed_day == "2026-10-26"
+    assert out.interval_days == 15  # round(6 * 2.5)
+    assert out.due_day == "2026-11-10"  # today + new interval
+
+
+def test_due_day_across_rollover(svc: PracticeService, log: LogFn, frozen_now: datetime) -> None:
+    # 02:30 London on the 27th (GMT) is still logical day 2026-10-26.
+    q = log(outcome=QuestionOutcome.FAILED, logged_at=datetime(2026, 10, 27, 2, 30, tzinfo=UTC))
+    assert q.day_key == "2026-10-26"
+    assert q.review_item_id is not None
+    items = svc.due_reviews("2026-10-27")
+    assert [i.due_day for i in items] == ["2026-10-27"]
+    assert svc.due_reviews("2026-10-26") == []
+
+
+def test_reviewed_today_uses_logical_day(
+    svc: PracticeService, log: LogFn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    q = failed(log)
+    assert q.review_item_id is not None
+    late = datetime(2026, 10, 27, 2, 30, tzinfo=UTC)  # 02:30 London on the 27th = logical 26th
+    monkeypatch.setattr("backend.modules.practice.service.now_utc", lambda: late)
+    out = rev(svc, q.review_item_id, R.GOOD)
+    assert out.last_reviewed_day == "2026-10-26"
+    assert svc.queue_summary().reviewed_today == 1
+    after = datetime(2026, 10, 27, 4, 30, tzinfo=UTC)  # past the rollover -> logical 27th
+    monkeypatch.setattr("backend.modules.practice.service.now_utc", lambda: after)
+    assert svc.queue_summary().reviewed_today == 0
+
+
+def test_due_reviews_bounded_statements(
+    svc: PracticeService, log: LogFn, db: Session, frozen_now: datetime
+) -> None:
+    for _ in range(20):
+        failed(log)
+    svc.session.expire_all()
+    count = 0
+
+    def bump(*_a: object) -> None:
+        nonlocal count
+        count += 1
+
+    engine = db.get_bind()
+    event.listen(engine, "before_cursor_execute", bump)
+    try:
+        items = svc.due_reviews("2026-10-27")
+    finally:
+        event.remove(engine, "before_cursor_execute", bump)
+    assert len(items) == 20
+    assert all(i.question.id for i in items)
+    assert count <= 3
 
 
 def test_review_log_and_unknown(svc: PracticeService, log: LogFn, frozen_now: datetime) -> None:

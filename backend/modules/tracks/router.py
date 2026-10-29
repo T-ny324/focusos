@@ -7,6 +7,7 @@ from backend.core.module import add_status_route
 from backend.modules.tracks import schemas
 from backend.modules.tracks.service import (
     CurriculumItemNotFoundError,
+    ProjectLogEntryNotFoundError,
     ProjectNotFoundError,
     TrackAlreadyExistsError,
     TrackNotFoundError,
@@ -137,6 +138,8 @@ def create_project(body: schemas.ProjectCreate, session: SessionDep) -> schemas.
         return TracksService(session).create_project(body)
     except TrackNotFoundError as exc:
         raise _track_404(body.track_key) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.get("/projects/{project_id}", response_model=schemas.ProjectOut)
@@ -191,3 +194,11 @@ def list_entries(
         return TracksService(session).list_entries(project_id, limit)
     except ProjectNotFoundError as exc:
         raise _project_404(project_id) from exc
+
+
+@router.delete("/projects/{project_id}/log/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_entry(project_id: int, entry_id: int, session: SessionDep) -> None:
+    try:
+        TracksService(session).delete_entry(project_id, entry_id)
+    except ProjectLogEntryNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc

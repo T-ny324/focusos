@@ -13,7 +13,7 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from backend.core.clock import (
     DayKey,
@@ -279,6 +279,7 @@ class PracticeService:
         day_key = day_key or _today()
         stmt = (
             select(ReviewItem)
+            .options(selectinload(ReviewItem.question))
             .where(ReviewItem.due_day <= day_key)
             .order_by(ReviewItem.due_day, ReviewItem.lapses.desc(), ReviewItem.id)
             .limit(max(1, min(limit, MAX_DUE_LIMIT)))
@@ -303,12 +304,13 @@ class PracticeService:
         item = self._get_item(item_id)
         today = _today()
         q = _QUALITY[data.result]
-        item.ease = max(MIN_EASE, item.ease + 0.1 - (5 - q) * (0.08 + (5 - q) * 0.02))
         if q < 3:
+            # Standard SM-2: a lapse leaves the ease factor unchanged.
             item.reps = 0
             item.interval_days = 1
             item.lapses += 1
         else:
+            item.ease = round(max(MIN_EASE, item.ease + 0.1 - (5 - q) * (0.08 + (5 - q) * 0.02)), 2)
             item.reps += 1
             if item.reps == 1:
                 item.interval_days = 1
