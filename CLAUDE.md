@@ -214,5 +214,11 @@ another module; they list such needs under "Needs from integration".
   review rule schedules them; the app's SM-2 queue is not fed). Interview deadlines go to `applications`, not a new
   table. Review rule: wrong/rung 4 → 0 d; right_idea_flawed/rung 2–3 → +2; correct rung 0 within target with a
   variant → +14 (+30 on repeat); correct rung 0 → +5; else +3 (our gap-filler). One open tutor session at a time.
-  Migration `24ae8d3f0d79`. Claude Desktop config written to `~/Library/Application Support/Claude/` (app not yet
-  installed on this Mac).
+  Migration `24ae8d3f0d79`. Claude Desktop config written to `~/Library/Application Support/Claude/` (app installed and
+  connected on 2026-11-05).
+- 2026-11-05 **MCP tools take `tutor_session_id`, optional.** Claude Desktop's `log_attempt` calls arrived without a
+  `session_id` argument (server log: `rejected arguments: ['session_id']`), so the tools name it `tutor_session_id`
+  and default to the one open session (API: `AttemptCreate.session_id` optional, `GET /tutor/sessions/current`,
+  `POST /tutor/sessions/current/end`; "no tutor session is open" → 409 for writes, 404 for the GET).
+  `backend/tests/test_mcp_server.py` drives the tools through the SDK call path with `_http` swapped for a TestClient.
+  Claude Desktop keeps the MCP server process alive, so restart it after changing `backend/mcp_server.py`.

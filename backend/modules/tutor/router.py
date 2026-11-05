@@ -87,6 +87,23 @@ def recent_sessions(
     return TutorService(session).recent_sessions(n)
 
 
+# `/sessions/current*` must be declared before the `{session_id}` routes.
+@router.get("/sessions/current", response_model=schemas.SessionOut)
+def current_session(session: SessionDep) -> schemas.SessionOut:
+    """The one open session; 404 when none is open."""
+    with _http_errors():
+        return TutorService(session).current_session()
+
+
+@router.post("/sessions/current/end", response_model=schemas.SessionOut)
+def end_current_session(body: schemas.SessionEnd, session: SessionDep) -> schemas.SessionOut:
+    """End the open session without knowing its id (409 when none is open)."""
+    with _http_errors():
+        return TutorService(session).end_session(
+            None, body.gains, body.habits_observed, body.next_session_plan
+        )
+
+
 @router.get("/sessions/{session_id}", response_model=schemas.SessionOut)
 def get_session(session_id: int, session: SessionDep) -> schemas.SessionOut:
     with _http_errors():

@@ -182,3 +182,29 @@ def test_import(client: TestClient) -> None:
     assert client.post("/api/tutor/import", json=body).status_code == 404
     body["mode"] = "bogus"
     assert client.post("/api/tutor/import", json=body).status_code == 422
+
+
+def test_current_session_routes(client: TestClient) -> None:
+    """`/sessions/current` and an attempt without `session_id` resolve to the one open session."""
+    mk_topic(client)
+    assert client.get("/api/tutor/sessions/current").status_code == 404
+    body = attempt_body(0)
+    del body["session_id"]
+    r = client.post("/api/tutor/attempts", json=body)
+    assert r.status_code == 409 and "no tutor session is open" in r.json()["detail"]
+    assert client.post("/api/tutor/sessions/current/end", json={}).status_code == 409
+
+    s = mk_session(client)
+    cur = client.get("/api/tutor/sessions/current")
+    assert cur.status_code == 200 and cur.json()["id"] == s["id"]
+    a = client.post("/api/tutor/attempts", json=body)
+    assert a.status_code == 201, a.text
+    assert a.json()["session_id"] == s["id"]
+    a = client.post("/api/tutor/attempts", json={**body, "session_id": None})
+    assert a.status_code == 201 and a.json()["session_id"] == s["id"]
+
+    end = client.post("/api/tutor/sessions/current/end", json={"gains": "g"})
+    assert end.status_code == 200, end.text
+    assert end.json()["id"] == s["id"] and end.json()["summary"]["attempts"] == 2
+    assert client.get("/api/tutor/sessions/current").status_code == 404
+    assert client.post("/api/tutor/attempts", json=body).status_code == 409

@@ -105,11 +105,11 @@ async def drive(api_url: str) -> None:
             return text_of(res)
 
         started = await call("start_session", mode="diagnostic", goal="smoke test")
-        sid = started["session_id"]
+        sid = started["tutor_session_id"]
         print("start_session ->", started)
         a1 = await call(
             "log_attempt",
-            session_id=sid,
+            tutor_session_id=sid,
             area="Prob",
             topic="Conditional/Bayes",
             item="Two children, one is a boy born on Tuesday",
@@ -121,9 +121,9 @@ async def drive(api_url: str) -> None:
             notes="Set up the sample space but forgot the Tuesday weighting.",
         )
         print("log_attempt ->", a1)
+        # No tutor_session_id: the server attaches the attempt to the open session.
         a2 = await call(
             "log_attempt",
-            session_id=sid,
             area="Code",
             topic="Two pointers/sliding window",
             item="Longest substring without repeating characters",
@@ -134,15 +134,18 @@ async def drive(api_url: str) -> None:
             error_tags=[],
             notes="Clean.",
         )
-        print("log_attempt ->", a2)
-        ended = await call(
+        print("log_attempt (no tutor_session_id) ->", a2)
+        if a2["tutor_session_id"] != sid:
+            raise SystemExit(f"attempt went to session {a2['tutor_session_id']}, expected {sid}")
+        ended = await call(  # no tutor_session_id here either: ends the open session
             "end_session",
-            session_id=sid,
             gains="Bayes with weighted conditions; sliding window template is solid.",
             habits_observed="Rushes the setup step.",
             next_session_plan=["Redo the Tuesday-boy variant", "2 more sliding-window problems"],
         )
         print("end_session ->", json.dumps(ended, indent=2))
+        if ended["tutor_session_id"] != sid or not ended["ended_at"]:
+            raise SystemExit("end_session did not close the open session")
         mastery = await call("get_mastery")
         print("get_mastery ->")
         for row in mastery:

@@ -104,9 +104,11 @@ Tutor module (`/api/tutor`):
 | PATCH | `/topics/{id}` | `{name?, active?, sort_order?}` |
 | POST | `/sessions` | `{mode, goal}` → session (201; 409 if one is still open) |
 | GET | `/sessions?n=` | newest first, with summaries |
+| GET | `/sessions/current` | → the one open session (404 if none) |
+| POST | `/sessions/current/end` | same body as below; ends the open session (409 if none) |
 | GET | `/sessions/{id}` | |
 | POST | `/sessions/{id}/end` | `{gains, habits_observed, next_session_plan[]}` → session incl. `summary` (409 if ended) |
-| POST | `/attempts` | `{session_id, area, topic, item, result, hint_rung, target_seconds, time_seconds?, is_variant_of?, error_tags[], notes?}` → attempt incl. `interval_days`, `next_due`, `question_id` (201; 404 unknown topic with the valid names; 409 session ended; 422 invalid enum with the valid values) |
+| POST | `/attempts` | `{session_id?, area, topic, item, result, hint_rung, target_seconds, time_seconds?, is_variant_of?, error_tags[], notes?}` → attempt incl. `interval_days`, `next_due`, `question_id` (201; `session_id` omitted or null → the open session, 409 if none; 404 unknown topic with the valid names; 409 session ended; 422 invalid enum with the valid values) |
 | GET | `/attempts/due?as_of=` | → due items, oldest first |
 | GET | `/mastery` | → one row per active topic |
 | PUT | `/mastery` | `{area, topic, level, notes?}` |
@@ -133,9 +135,15 @@ Interview deadlines were **not** duplicated: `add_deadline` writes to the existi
 - Code: `backend/mcp_server.py` (Python MCP SDK 2.x, `MCPServer`, stdio transport). It is a thin
   client of the running app's REST API, so the app stays the single writer of the database. If the app
   is not running, every tool returns: "FocusOS is not reachable … start it with `make start`".
-- **Claude Desktop is not installed on this Mac yet.** A browser/cloud Claude chat cannot reach a local
-  MCP server; the tutor chat has to run in the Claude Desktop app (or Claude Code), which launches the
-  server locally. The config file has been written at the standard path so it works on first launch.
+- The tutor chat has to run in the Claude Desktop app (or Claude Code), which launches the server
+  locally; a browser/cloud Claude chat cannot reach a local MCP server. Claude Desktop is installed and
+  connected (verified 2026-11-05 from its logs).
+- **Session argument:** `log_attempt` calls from Claude Desktop reached the server without their
+  `session_id` argument (`mcp-server-focusos.log`: `Tool 'log_attempt' rejected arguments:
+  ['session_id']`), so the tools name it `tutor_session_id` and it is optional: omitted, `log_attempt`
+  and `end_session` act on the one open session and fail with "no tutor session is open; call
+  start_session first" when there is none. Claude Desktop keeps the MCP server process alive for the
+  app's lifetime, so restart Claude Desktop after server code changes.
 
 ### Config (`~/Library/Application Support/Claude/claude_desktop_config.json`, already written)
 ```json
@@ -155,7 +163,7 @@ Interview deadlines were **not** duplicated: `add_deadline` writes to the existi
 2. Self-test without Claude: `uv run python scripts/tutor_smoke.py` — boots a scratch copy of the app on
    port 8399, launches the MCP server over stdio, starts a session, logs two attempts, ends it and prints
    `get_mastery`. Nothing is written to the real database. (`--live` runs it against the real app.)
-3. Install/open Claude Desktop → Settings → Developer: "focusos" should be listed as running. In a new chat
+3. Open (or restart) Claude Desktop → Settings → Developer: "focusos" should be listed as running. In a new chat
    the tools icon shows 14 tools; ask "list my tutor topics" to see `list_topics` fire.
 4. Logs: Claude Desktop → Settings → Developer → Open Logs Folder → `mcp-server-focusos.log` (the server
    logs to stderr only; stdout is the protocol).
@@ -164,9 +172,9 @@ Interview deadlines were **not** duplicated: `add_deadline` writes to the existi
 
 | tool | arguments | returns |
 |---|---|---|
-| `start_session` | `mode`, `goal` | `{session_id, mode, goal, started_at}` |
-| `log_attempt` | `session_id`, `area`, `topic`, `item`, `result`, `hint_rung`, `target_seconds`, `time_seconds?`, `is_variant_of?`, `error_tags?[]`, `notes?` | `{attempt_id, next_due, interval_days, area, topic, question_id}` |
-| `end_session` | `session_id`, `gains`, `habits_observed`, `next_session_plan[]` | summary: `attempts, score (0–1), avg_hint_rung, pct_on_target, by_result, error_tag_counts, topics, duration_minutes` + the session fields |
+| `start_session` | `mode`, `goal` | `{tutor_session_id, mode, goal, started_at}` |
+| `log_attempt` | `area`, `topic`, `item`, `result`, `hint_rung`, `target_seconds`, `tutor_session_id?` (default: the open session), `time_seconds?`, `is_variant_of?`, `error_tags?[]`, `notes?` | `{attempt_id, tutor_session_id, next_due, interval_days, area, topic, question_id}` |
+| `end_session` | `gains`, `habits_observed`, `next_session_plan[]`, `tutor_session_id?` (default: the open session) | summary: `attempts, score (0–1), avg_hint_rung, pct_on_target, by_result, error_tag_counts, topics, duration_minutes` + the session fields |
 | `get_mastery` | — | `[{area, topic, slug, level, label, last_seen, next_due, notes}]` |
 | `update_mastery` | `area`, `topic`, `level`, `notes?` | the updated row |
 | `get_due_items` | `as_of_date?` (default today) | `[{attempt_id, session_id, area, topic, item, result, hint_rung, error_tags, notes, next_due, days_overdue, is_variant_of, interval_days}]`, oldest first |
@@ -219,5 +227,10 @@ time_seconds?, is_variant_of?, error_tags[], notes?, attempted_at?}]}`.
    it). Historical imports are exempt.
 8. **`list_topics` / `add_topic` tools added** so the topic list is editable from the chat as well as
    from the API and `seed/tutor.yaml`. Stats and Fin start with no topics (the spec listed none).
-9. **Claude Desktop is not installed on this machine**, so the config could be written but not loaded;
-   step 3 above is the verification once it is.
+9. **`tutor_session_id` instead of `session_id`, and optional.** Claude Desktop's `log_attempt` calls
+   arrived at the server without the `session_id` argument, so the argument is named `tutor_session_id`
+   in `log_attempt` and `end_session` and `start_session` returns it under that name too. Omitted, both
+   tools act on the one open session (the app enforces a single open session) and return "no tutor
+   session is open; call start_session first" when there is none. The API gained the matching
+   `GET /tutor/sessions/current`, `POST /tutor/sessions/current/end` and an optional `session_id` on
+   `POST /tutor/attempts`; no table changed.

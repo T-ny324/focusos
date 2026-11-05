@@ -51,8 +51,10 @@ server = MCPServer(
     "focusos",
     instructions=(
         "FocusOS is Tony's local progress tracker. Use start_session before log_attempt, log every "
-        "question attempted, and end_session when done. Read get_due_items and get_mastery at the "
-        "start of a session. All dates are YYYY-MM-DD in Europe/London; a day rolls over at 04:00."
+        "question attempted, and end_session when done. Only one tutor session is open at a time, "
+        "so log_attempt and end_session default to it; pass tutor_session_id only to target a "
+        "specific session. Read get_due_items and get_mastery at the start of a session. All dates "
+        "are YYYY-MM-DD in Europe/London; a day rolls over at 04:00."
     ),
 )
 
@@ -62,16 +64,22 @@ class FocusOSError(ToolError):
     Subclassing ToolError makes the SDK return the message to the client instead of hiding it."""
 
 
+def _http() -> httpx.Client:
+    """A fresh client per call (the server is stateless); tests swap this for a TestClient."""
+    return httpx.Client(base_url=f"{API_URL}/", timeout=TIMEOUT)
+
+
 def _call(method: str, path: str, *, json: Any = None, params: dict[str, Any] | None = None) -> Any:
-    url = f"{API_URL}{path}"
+    client = _http()
     try:
-        with httpx.Client(timeout=TIMEOUT) as client:
-            resp = client.request(method, url, json=json, params=params)
+        resp = client.request(method, path.lstrip("/"), json=json, params=params)
     except httpx.ConnectError as exc:
         raise FocusOSError(
             f"FocusOS is not reachable at {API_URL}. Start it on the Mac with `make start` "
             "(or scripts/focusos.command) and try again."
         ) from exc
+    finally:
+        client.close()
     if resp.status_code >= 400:
         try:
             detail = resp.json().get("detail", resp.text)
@@ -101,10 +109,12 @@ def _day(value: str | None, name: str) -> str | None:
 
 @server.tool()
 def start_session(mode: Mode, goal: str) -> dict[str, Any]:
-    """Open a tutoring session. Fails (409) while another session is still open: end it first."""
+    """Open a tutoring session. Fails (409) while another session is still open: end it first.
+    Returns tutor_session_id; log_attempt and end_session use the open session by default, so you
+    only need to pass it back to target a specific session."""
     row = _call("POST", "/tutor/sessions", json={"mode": mode, "goal": goal})
     return {
-        "session_id": row["id"],
+        "tutor_session_id": row["id"],
         "mode": row["mode"],
         "goal": row["goal"],
         "started_at": row["started_at"],
@@ -113,28 +123,30 @@ def start_session(mode: Mode, goal: str) -> dict[str, Any]:
 
 @server.tool()
 def log_attempt(
-    session_id: int,
     area: Area,
     topic: str,
     item: str,
     result: Result,
     hint_rung: int,
     target_seconds: int,
+    tutor_session_id: int | None = None,
     time_seconds: int | None = None,
     is_variant_of: int | None = None,
     error_tags: list[ErrorTag] | None = None,
     notes: str | None = None,
 ) -> dict[str, Any]:
-    """Log one attempted question. `topic` must be an existing topic name for the area (see
+    """Log one attempted question into the currently open tutor session (or into
+    `tutor_session_id` if given). `topic` must be an existing topic name for the area (see
     list_topics / add_topic). `hint_rung` 0 = unaided … 4 = full solution given. `is_variant_of` is
-    the attempt_id of the original problem when this is a variant. Returns attempt_id and the
-    computed review date (`next_due`, `interval_days`)."""
+    the attempt_id of the original problem when this is a variant. Returns attempt_id, the session
+    it was logged into and the computed review date (`next_due`, `interval_days`). Fails with a
+    clear message when no session is open: call start_session first."""
     if not 0 <= hint_rung <= 4:
         raise FocusOSError(
             "hint_rung must be an integer from 0 (unaided) to 4 (full solution given)"
         )
     body = {
-        "session_id": session_id,
+        "session_id": tutor_session_id,
         "area": area,
         "topic": topic,
         "item": item,
@@ -149,6 +161,7 @@ def log_attempt(
     row = _call("POST", "/tutor/attempts", json=body)
     return {
         "attempt_id": row["id"],
+        "tutor_session_id": row["session_id"],
         "next_due": row["next_due"],
         "interval_days": row["interval_days"],
         "topic": row["topic"],
@@ -159,15 +172,20 @@ def log_attempt(
 
 @server.tool()
 def end_session(
-    session_id: int, gains: str, habits_observed: str, next_session_plan: list[str]
+    gains: str,
+    habits_observed: str,
+    next_session_plan: list[str],
+    tutor_session_id: int | None = None,
 ) -> dict[str, Any]:
-    """Close the session and store what was gained, habits observed and the plan for next time.
-    Returns the session summary: score (0–1), avg hint rung, % of timed attempts on target, counts
-    by result and by error tag, topics touched."""
+    """Close the currently open tutor session (or `tutor_session_id` if given) and store what was
+    gained, habits observed and the plan for next time. Returns the session summary: score (0–1),
+    avg hint rung, % of timed attempts on target, counts by result and by error tag, topics touched.
+    Fails with a clear message when no session is open."""
+    target = "current" if tutor_session_id is None else str(tutor_session_id)
     return _summary(
         _call(
             "POST",
-            f"/tutor/sessions/{session_id}/end",
+            f"/tutor/sessions/{target}/end",
             json={
                 "gains": gains,
                 "habits_observed": habits_observed,
@@ -185,7 +203,7 @@ def get_recent_sessions(n: int = 5) -> list[dict[str, Any]]:
 
 def _summary(session: dict[str, Any]) -> dict[str, Any]:
     out = {
-        "session_id": session["id"],
+        "tutor_session_id": session["id"],
         "mode": session["mode"],
         "goal": session["goal"],
         "started_at": session["started_at"],

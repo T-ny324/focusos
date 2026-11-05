@@ -162,7 +162,9 @@ class AttemptBase(_In):
 
 
 class AttemptCreate(AttemptBase):
-    session_id: int
+    session_id: int | None = Field(
+        default=None, description="omit (or null) to log into the currently open session"
+    )
 
 
 class AttemptImport(AttemptBase):

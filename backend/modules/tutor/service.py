@@ -75,6 +75,9 @@ class AttemptNotFoundError(LookupError):
     pass
 
 
+NO_OPEN_SESSION = "no tutor session is open; call start_session first"
+
+
 class SessionStateError(Exception):
     pass
 
@@ -247,10 +250,28 @@ class TutorService:
             raise SessionNotFoundError(f"session {session_id} not found")
         return row
 
-    def start_session(self, mode: TutorSessionMode, goal: str) -> schemas.SessionOut:
-        open_row = self.session.scalars(
-            select(TutorSession).where(TutorSession.ended_at.is_(None))
+    def _open_row(self) -> TutorSession | None:
+        return self.session.scalars(
+            select(TutorSession)
+            .where(TutorSession.ended_at.is_(None))
+            .order_by(TutorSession.started_at.desc(), TutorSession.id.desc())
         ).first()
+
+    def _require_open(self) -> TutorSession:
+        row = self._open_row()
+        if row is None:
+            raise SessionStateError(NO_OPEN_SESSION)
+        return row
+
+    def current_session(self) -> schemas.SessionOut:
+        """The one open session (404 at the API when there is none)."""
+        row = self._open_row()
+        if row is None:
+            raise SessionNotFoundError(NO_OPEN_SESSION)
+        return _session_out(row)
+
+    def start_session(self, mode: TutorSessionMode, goal: str) -> schemas.SessionOut:
+        open_row = self._open_row()
         if open_row is not None:
             raise SessionStateError(
                 f"session {open_row.id} ({open_row.goal}) is still open; end it first"
@@ -280,14 +301,15 @@ class TutorService:
 
     def end_session(
         self,
-        session_id: int,
+        session_id: int | None,
         gains: str | None = None,
         habits_observed: str | None = None,
         next_session_plan: list[str] | None = None,
     ) -> schemas.SessionOut:
-        row = self._get_session(session_id)
+        """`session_id=None` ends the currently open session."""
+        row = self._get_session(session_id) if session_id is not None else self._require_open()
         if row.ended_at is not None:
-            raise SessionStateError(f"session {session_id} has already ended")
+            raise SessionStateError(f"session {row.id} has already ended")
         self._finish(row, now_utc(), gains, habits_observed, next_session_plan or [])
         self.session.commit()
         return _session_out(row)
@@ -344,7 +366,11 @@ class TutorService:
 
     # --- attempts -------------------------------------------------------------------
     def log_attempt(self, data: schemas.AttemptCreate) -> schemas.AttemptOut:
-        sess = self._get_session(data.session_id)
+        """`data.session_id=None` logs into the currently open session."""
+        if data.session_id is None:
+            sess = self._require_open()
+        else:
+            sess = self._get_session(data.session_id)
         if sess.ended_at is not None:
             raise SessionStateError(f"session {sess.id} has already ended")
         return self._log(sess, data, now_utc())

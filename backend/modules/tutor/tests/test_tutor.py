@@ -426,3 +426,24 @@ def test_london_offsets(svc: TutorService, freeze: Freeze) -> None:
     assert a.attempted_at.isoformat().endswith("+01:00")
     freeze(datetime(2026, 12, 1, 12, 0, tzinfo=UTC))
     assert svc.add_habit_note("n").created_at.isoformat() == "2026-12-01T12:00:00+00:00"
+
+
+def test_attempt_and_end_default_to_open_session(svc: TutorService) -> None:
+    """No `session_id` → the one open session; a clear error when there is none."""
+    data = attempt(0).model_copy(update={"session_id": None})
+    assert data.session_id is None
+    with pytest.raises(SessionStateError, match="no tutor session is open"):
+        svc.log_attempt(data)
+    with pytest.raises(SessionStateError, match="no tutor session is open"):
+        svc.end_session(None)
+    with pytest.raises(SessionNotFoundError, match="no tutor session is open"):
+        svc.current_session()
+
+    sid = open_session(svc)
+    assert svc.current_session().id == sid
+    assert svc.log_attempt(data).session_id == sid
+    ended = svc.end_session(None, "g", None, [])
+    assert ended.id == sid and ended.ended_at is not None
+    assert ended.summary is not None and ended.summary.attempts == 1
+    with pytest.raises(SessionNotFoundError):
+        svc.current_session()
