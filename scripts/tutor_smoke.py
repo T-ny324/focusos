@@ -76,8 +76,12 @@ def first_text(result: Any) -> str:
 
 def text_of(result: Any) -> Any:
     """Structured content when the tool returned one, else the first text block parsed as JSON."""
-    if getattr(result, "structured_content", None):
-        return result.structured_content
+    structured = getattr(result, "structured_content", None)
+    if structured:
+        # The SDK wraps non-object returns (lists, scalars) as {"result": ...}.
+        if isinstance(structured, dict) and set(structured) == {"result"}:
+            return structured["result"]
+        return structured
     text = first_text(result)
     return json.loads(text) if text else None
 
