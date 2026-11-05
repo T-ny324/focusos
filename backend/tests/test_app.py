@@ -42,7 +42,7 @@ def test_seed_is_idempotent_and_keeps_edits(client: TestClient, db: Session) -> 
     client.patch("/api/tracks/cube", json={"weekly_target_minutes": 120})
     client.put("/api/prefs/wake_time", json={"value": "07:30"})
     results = run_seed(db, load_modules())
-    assert results == {"prefs": 0, "tracks": 0, "habits": 0}
+    assert results == {"prefs": 0, "tracks": 0, "habits": 0, "tutor": 0}
     assert PrefsService(db).get("wake_time") == "07:30"
     assert (
         next(t for t in client.get("/api/tracks").json() if t["key"] == "cube")[

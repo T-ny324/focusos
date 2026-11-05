@@ -42,6 +42,31 @@ def cmd_migrate() -> int:
     return 0
 
 
+def cmd_tutor_import(path: str) -> int:
+    """Import a tutoring session from JSON (fallback when the MCP server is unavailable).
+    The file holds one session object with an `attempts` array using the log_attempt fields."""
+    import json
+
+    from backend.modules.tutor import schemas as tutor_schemas
+    from backend.modules.tutor.service import TutorService
+
+    with open(path, encoding="utf-8") as fh:
+        payload = json.load(fh)
+    data = tutor_schemas.SessionImport.model_validate(payload)
+    init_db()
+    with session_factory()() as session:
+        out = TutorService(session).import_session(data)
+    summary = out.summary
+    if summary is None:
+        print(f"imported session {out.id} ({out.mode}) with no summary")
+    else:
+        print(
+            f"imported session {out.id} ({out.mode}): {summary.attempts} attempts, "
+            f"score {summary.score}, avg hint rung {summary.avg_hint_rung}"
+        )
+    return 0
+
+
 def cmd_info() -> int:
     s = get_settings()
     print(f"env={s.env} db={s.db_url} tz={s.timezone} rollover={s.day_rollover_hour}:00")
@@ -54,7 +79,11 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     for name in ("seed", "backup", "backups", "migrate", "info"):
         sub.add_parser(name)
+    imp = sub.add_parser("tutor-import", help="import a tutoring session from a JSON file")
+    imp.add_argument("path", help="path to import_session.json")
     args = parser.parse_args(argv)
+    if args.command == "tutor-import":
+        return cmd_tutor_import(args.path)
     handlers = {
         "seed": cmd_seed,
         "backup": cmd_backup,

@@ -25,6 +25,9 @@ make migrate   # alembic upgrade head (also runs automatically at app startup)
 make revision m="m1 tables"   # autogenerate a migration (integration step only)
 scripts/focusos.command       # double-click: start server if needed, open browser
 scripts/install-launchd.sh    # optional: run the server at login via launchd (after make build)
+uv run python -m backend.mcp_server            # MCP server for the Claude tutor (stdio; Claude Desktop launches it)
+uv run python scripts/tutor_smoke.py           # MCP end-to-end smoke test on a scratch instance (:8399)
+uv run python -m backend.cli tutor-import f.json   # import a tutoring session (docs/import_session.example.json)
 ```
 Python 3.12 via uv (`.python-version`). Node 25. API docs at `/api/docs`. Config via `FOCUSOS_*` env or `.env`
 (see `.env.example`; `.env` is gitignored).
@@ -33,7 +36,8 @@ Python 3.12 via uv (`.python-version`). Node 25. API docs at `/api/docs`. Config
 ```
 backend/
   main.py        app factory: /api/health, /api/modules, mounts /api/prefs + /api/<module>, serves frontend/dist
-  cli.py         python -m backend.cli {seed,backup,backups,migrate,info}
+  cli.py         python -m backend.cli {seed,backup,backups,migrate,info,tutor-import}
+  mcp_server.py  MCP tools for the Claude tutor — a thin httpx client of the running API (docs/TUTOR_INTEGRATION.md)
   core/          settings · db (SQLAlchemy 2.0, WAL) · clock (04:00 rollover, Europe/London) · events (bus)
                  domain_events (contract) · types (enums) · prefs (key/value JSON + API) · module (ModuleSpec)
                  seed · backup
@@ -46,7 +50,8 @@ frontend/src/
   lib/           api.ts (typed fetch), hotkeys.ts (registry + useHotkey), time.ts
   components/ui/ Button, Card, Kbd
   features/<module>/   one folder per backend module (+ today, settings)
-seed/            tracks.yaml habits.yaml prefs.yaml
+seed/            tracks.yaml habits.yaml prefs.yaml tutor.yaml
+docs/            TUTOR_INTEGRATION.md (report for the tutor, MCP config, tool list), import_session.example.json
 scripts/         dev.sh · focusos.command · check_module_boundaries.py
 data/            (gitignored) focusos.db, backups/, server.log
 ```
@@ -64,6 +69,7 @@ data/            (gitignored) focusos.db, backups/, server.log
 | review | morning plan, shutdown (+backup); weekly review in M3 | ✓ M1 (weekly M3) | MorningPlanDone, DayShutdown, WeeklyReviewCompleted (M3) | — |
 | profile | analytics, best hours, operating manual | M3 (best_hours default since M0) | — | Session/Question/Habit/Block/DayShutdown |
 | agents | providers none/ollama (anthropic M4), CoachAgent, proposals, run log, worker thread | ✓ M1 (4 agents M4) | ProposalDecided | BlockSkipped, DayShutdown |
+| tutor | Claude-tutor sessions, attempts (hint rung, error tags), editable topics, mastery, habit notes, review rule; mirrors attempts into practice | ✓ M2.5 | — (practice publishes QuestionLogged for mirrors) | practice (`log_question`) |
 
 Frontend features (`src/features/`): today (composition), focus, habits, practice, tracks, planner, review,
 settings, agents — M1; applications, braingym — M2 (practice review dialog and tracks projects section too). Each exports its page plus the pieces Today embeds via `index.ts`.
@@ -201,3 +207,12 @@ another module; they list such needs under "Needs from integration".
 - 2026-10-29 **Hotkeys are scoped**: `Dialog` (and the `?` overlay) push a modal depth on the registry and provide a
   `modal` hotkey scope to their children; while any modal is open, global/page bindings are ignored, so `s`/`k`/`d`/`q`
   cannot fire under a review or edit dialog. Review-dialog `x` needs a second press within 2 s.
+- 2026-11-05 **Tutor integration (M2.5).** New `tutor` module + `backend/mcp_server.py` (Python MCP SDK 2.x,
+  `MCPServer`, stdio) so a Claude Desktop tutor chat can log attempts and read due items/mastery. The MCP server
+  calls the running API (single writer, clear error when the app is down) rather than opening SQLite. Attempts are
+  mirrored into `practice` as questions with `source="Claude tutor"` and `auto_enqueue=False` (the tutor's own
+  review rule schedules them; the app's SM-2 queue is not fed). Interview deadlines go to `applications`, not a new
+  table. Review rule: wrong/rung 4 → 0 d; right_idea_flawed/rung 2–3 → +2; correct rung 0 within target with a
+  variant → +14 (+30 on repeat); correct rung 0 → +5; else +3 (our gap-filler). One open tutor session at a time.
+  Migration `24ae8d3f0d79`. Claude Desktop config written to `~/Library/Application Support/Claude/` (app not yet
+  installed on this Mac).

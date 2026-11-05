@@ -1,0 +1,22 @@
+# Tutor topics per area (editable: add_topic via MCP, POST /api/tutor/topics, or edit here and `make seed`).
+# Stats and Fin start empty on purpose — the tutor adds topics as they come up.
+tutor:
+  topics:
+    - { area: Prob, name: "Counting & symmetry" }
+    - { area: Prob, name: "Conditional/Bayes" }
+    - { area: Prob, name: "Expectation & indicators" }
+    - { area: Prob, name: "Markov/first-step" }
+    - { area: Prob, name: "Distributions & normal approx" }
+    - { area: Prob, name: "Continuous/geometric" }
+    - { area: Prob, name: "Covariance & correlation" }
+    - { area: Code, name: "Hashing" }
+    - { area: Code, name: "Two pointers/sliding window" }
+    - { area: Code, name: "Prefix sums" }
+    - { area: Code, name: "Stack/queue" }
+    - { area: Code, name: "Heap" }
+    - { area: Code, name: "Binary search on answer" }
+    - { area: Code, name: "Greedy" }
+    - { area: Code, name: "1D DP" }
+    - { area: Code, name: "2D DP" }
+    - { area: Code, name: "Subsequence DP" }
+    - { area: Code, name: "Maths/number theory" }
