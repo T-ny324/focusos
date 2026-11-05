@@ -33,6 +33,12 @@ class QuestionCreate(BaseModel):
     )
     url: str | None = None
     logged_at: datetime | None = None  # defaults to now
+    auto_enqueue: bool = Field(
+        default=True,
+        exclude=True,
+        description="False skips the automatic review item for failed/hint outcomes (used by "
+        "callers that run their own spaced repetition, e.g. the tutor module)",
+    )
 
 
 class QuestionOut(BaseModel):

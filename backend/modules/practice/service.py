@@ -81,7 +81,7 @@ class PracticeService:
         logged_at = ensure_utc(data.logged_at) if data.logged_at is not None else now_utc()
         row = Question(**self._payload(data, logged_at))
         self.session.add(row)
-        if row.outcome in _NEEDS_REVIEW:
+        if data.auto_enqueue and row.outcome in _NEEDS_REVIEW:
             self._create_item(row)
         self.session.commit()
         out = schemas.QuestionOut.model_validate(row)
@@ -109,7 +109,7 @@ class PracticeService:
         logged_at = ensure_utc(data.logged_at) if data.logged_at is not None else row.logged_at
         for field, value in self._payload(data, logged_at).items():
             setattr(row, field, value)
-        if row.outcome in _NEEDS_REVIEW and row.review_item is None:
+        if data.auto_enqueue and row.outcome in _NEEDS_REVIEW and row.review_item is None:
             self._create_item(row)
         self.session.commit()
         return schemas.QuestionOut.model_validate(row)

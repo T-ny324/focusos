@@ -7,9 +7,10 @@ from fastapi.testclient import TestClient
 from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
+from backend.core.clock import shift_day
 from backend.core.domain_events import ReviewItemReviewed
 from backend.core.events import bus
-from backend.core.types import QuestionOutcome, ReviewResult
+from backend.core.types import QuestionKind, QuestionOutcome, ReviewResult
 from backend.modules.practice import schemas
 from backend.modules.practice.models import ReviewItem, ReviewLog
 from backend.modules.practice.service import (
@@ -294,3 +295,28 @@ def test_endpoints(client: TestClient) -> None:
 
     assert client.delete(f"/api/practice/reviews/{item['id']}").status_code == 204
     assert client.delete(f"/api/practice/reviews/{item['id']}").status_code == 404
+
+
+def test_auto_enqueue_false_skips_the_review_item(svc: PracticeService) -> None:
+    q = svc.log_question(
+        schemas.QuestionCreate(
+            kind=QuestionKind.PROBABILITY,
+            source="Claude tutor",
+            outcome=QuestionOutcome.FAILED,
+            auto_enqueue=False,
+        )
+    )
+    assert q.review_item_id is None
+    assert svc.due_count(shift_day(q.day_key, 1)) == 0
+    # PUT with the flag false still creates nothing; enqueue() remains available.
+    updated = svc.update_question(
+        q.id,
+        schemas.QuestionCreate(
+            kind=QuestionKind.PROBABILITY,
+            source="Claude tutor",
+            outcome=QuestionOutcome.HINT,
+            auto_enqueue=False,
+        ),
+    )
+    assert updated.review_item_id is None
+    assert svc.enqueue(q.id).question.id == q.id

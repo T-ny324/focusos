@@ -15,6 +15,7 @@ MODULE_NAMES: tuple[str, ...] = (
     "review",
     "profile",
     "agents",
+    "tutor",
 )
 
 
@@ -30,6 +31,7 @@ def load_modules() -> list[ModuleSpec]:
         review,
         sessions,
         tracks,
+        tutor,
     )
 
     specs: list[ModuleSpec] = [
@@ -43,6 +45,7 @@ def load_modules() -> list[ModuleSpec]:
         review.MODULE,
         profile.MODULE,
         agents.MODULE,
+        tutor.MODULE,
     ]
     assert tuple(s.name for s in specs) == MODULE_NAMES
     return specs

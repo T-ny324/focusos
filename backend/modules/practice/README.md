@@ -74,6 +74,8 @@ interval_after, day_key, created_at — one row per `review()` call.
   question's `day_key` (ease 2.5, interval 1, reps 0, lapses 0) and sets `Question.review_item_id`.
   `update_question` does the same if the new outcome is failed/hint and no item exists; it never deletes one.
   Deleting a question cascades to its item and log rows.
+- **`QuestionCreate.auto_enqueue`** (default true, not stored): false skips the automatic review item on
+  create and PUT — for callers with their own spaced repetition (the tutor module mirrors attempts this way).
 - **enqueue(question_id)**: manual add for any outcome, idempotent (existing item returned unchanged).
   **dequeue(item_id)** deletes the item and clears `Question.review_item_id`.
 - **due_reviews(day_key, limit)**: `due_day <= day_key` (default today), ordered due_day asc, lapses desc,
