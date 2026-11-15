@@ -105,7 +105,7 @@ export function StatsRadar({
             tick={(p: unknown) => <AngleTick props={p} fill={c.muted} />}
           />
           <PolarRadiusAxis
-            angle={90}
+            angle={90 - 180 / Math.max(data.length, 3)} // ring labels sit between the first two axes
             domain={[0, 100]}
             ticks={[25, 50, 75, 100]}
             tick={{ fill: c.muted, fontSize: 10 }}
