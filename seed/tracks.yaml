@@ -34,6 +34,14 @@ tracks:
       url: https://leetcode.com
       default_preset: pomodoro
       color: "#ef4444"
+    - key: ml_pipelines
+      name: ML pipeline drills (PyTorch)
+      tier: 1
+      weight: 0.7
+      weekly_target_minutes: 840
+      default_preset: deepwork
+      color: "#a855f7"
+      description: 3-week closed-book drill plan - core PyTorch/sklearn pipelines from a blank file
     - key: applications
       name: Applications pipeline
       tier: 1
@@ -63,6 +71,14 @@ tracks:
       weekly_target_minutes: 180
       default_preset: deepwork
       color: "#0ea5e9"
+    - key: wifi_scanner
+      name: WiFi scanner project
+      tier: 2
+      weight: 0.5
+      weekly_target_minutes: 0 # set a target when the project is active; 0 keeps it out of the draft planner
+      default_preset: deepwork
+      color: "#06b6d4"
+      description: Scored in Profile > Stats from this track's curriculum milestones
     - key: agentic_ai
       name: Agentic AI
       tier: 2

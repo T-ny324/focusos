@@ -28,7 +28,7 @@ def test_every_module_is_mounted_with_status(client: TestClient) -> None:
 
 def test_seed_loads_tracks_habits_prefs(client: TestClient) -> None:
     tracks = client.get("/api/tracks").json()
-    assert len(tracks) == 12
+    assert len(tracks) == 14
     assert {t["tier"] for t in tracks} == {1, 2, 3}
     assert tracks[0]["key"] == "tradinginterview"  # ordered by tier, sort_order
     habits = client.get("/api/habits").json()
@@ -42,7 +42,7 @@ def test_seed_is_idempotent_and_keeps_edits(client: TestClient, db: Session) -> 
     client.patch("/api/tracks/cube", json={"weekly_target_minutes": 120})
     client.put("/api/prefs/wake_time", json={"value": "07:30"})
     results = run_seed(db, load_modules())
-    assert results == {"prefs": 0, "tracks": 0, "habits": 0, "tutor": 0}
+    assert results == {"prefs": 0, "tracks": 0, "habits": 0, "stats": 0, "tutor": 0}
     assert PrefsService(db).get("wake_time") == "07:30"
     assert (
         next(t for t in client.get("/api/tracks").json() if t["key"] == "cube")[

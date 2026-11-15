@@ -53,8 +53,10 @@ server = MCPServer(
         "FocusOS is Tony's local progress tracker. Use start_session before log_attempt, log every "
         "question attempted, and end_session when done. Only one tutor session is open at a time, "
         "so log_attempt and end_session default to it; pass tutor_session_id only to target a "
-        "specific session. Read get_due_items and get_mastery at the start of a session. All dates "
-        "are YYYY-MM-DD in Europe/London; a day rolls over at 04:00."
+        "specific session. Read get_due_items and get_mastery at the start of a session. "
+        "get_stats is Tony's attribute radar (0-100 per attribute, with the basis); "
+        "save_stats_snapshot at the end of a study day records it for history. All dates are "
+        "YYYY-MM-DD in Europe/London; a day rolls over at 04:00."
     ),
 )
 
@@ -358,6 +360,98 @@ def _deadline_row(app: dict[str, Any], today: str) -> dict[str, Any]:
         "stage": app["stage"],
         "days_until": days_until,
         "format": app.get("notes"),
+    }
+
+
+# --- stats radar (profile module) ---------------------------------------------------------
+
+
+def _axis(ax: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "attribute_key": ax["attribute_key"],
+        "name": ax["name"],
+        "score": ax["score"],
+        "confidence": ax["confidence"],
+        "basis": ax["basis"],
+    }
+
+
+@server.tool()
+def get_stats() -> dict[str, Any]:
+    """Tony's current attribute radar: each attribute's score (0-100, null = no data yet), a
+    confidence (0-1) and the basis it was computed from, plus the top-2 strengths and the 2 weakest
+    attributes. Scores combine tutor mastery, practice accuracy and curriculum progress."""
+    radar = _call("GET", "/profile/stats/current")
+    by_key = {ax["attribute_key"]: ax for ax in radar["axes"]}
+
+    def named(keys: list[str]) -> list[dict[str, Any]]:
+        return [
+            {"attribute_key": k, "name": by_key[k]["name"], "score": by_key[k]["score"]}
+            for k in keys
+            if k in by_key
+        ]
+
+    return {
+        "computed_at": radar["computed_at"],
+        "day_key": radar["day_key"],
+        "attributes": [_axis(ax) for ax in radar["axes"]],
+        "strengths": named(radar["strengths"]),
+        "weaknesses": named(radar["weaknesses"]),
+    }
+
+
+@server.tool()
+def save_stats_snapshot(label: str | None = None, note: str | None = None) -> dict[str, Any]:
+    """Freeze the current stats radar as a dated snapshot (e.g. at the end of a study day) so each
+    attribute's history can be compared later. `label` is a short title, `note` free text."""
+    body: dict[str, Any] = {}
+    if label and label.strip():
+        body["label"] = label.strip()
+    if note and note.strip():
+        body["note"] = note.strip()
+    snap = _call("POST", "/profile/stats/snapshots", json=body)
+    return {
+        "snapshot_id": snap["id"],
+        "taken_at": snap["taken_at"],
+        "day_key": snap["day_key"],
+        "label": snap.get("label"),
+        "trigger": snap["trigger"],
+        "values": [
+            {
+                "attribute_key": v["attribute_key"],
+                "name": v["attribute_name"],
+                "score": v["score"],
+                "confidence": v["confidence"],
+            }
+            for v in snap["values"]
+        ],
+    }
+
+
+@server.tool()
+def get_stats_history(attribute_key: str) -> dict[str, Any]:
+    """How one attribute's score moved across saved snapshots (oldest first) plus its live value.
+    Use the attribute_key values from get_stats."""
+    key = attribute_key.strip()
+    if not key:
+        raise FocusOSError("attribute_key is required (see get_stats)")
+    hist = _call("GET", "/profile/stats/history", params={"attribute_key": key})
+    current = hist.get("current")
+    return {
+        "attribute_key": hist["attribute_key"],
+        "name": hist["name"],
+        "points": [
+            {
+                "day_key": p["day_key"],
+                "taken_at": p["taken_at"],
+                "label": p.get("label"),
+                "trigger": p["trigger"],
+                "score": p["score"],
+                "confidence": p["confidence"],
+            }
+            for p in hist["points"]
+        ],
+        "current": _axis(current) if current else None,
     }
 
 

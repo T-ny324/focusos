@@ -18,4 +18,5 @@ prefs:
   daily_focus_target_minutes: 300
   applications_per_day: 1 # daily applications quota used by the draft generator
   week_start: mon
+  stats_snapshot_on_tutor_session: true # profile: auto-snapshot the stats radar when a tutor session ends
   theme: dark

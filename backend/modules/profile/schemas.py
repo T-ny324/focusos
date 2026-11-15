@@ -1,13 +1,18 @@
-"""Public schemas for profile (analytics + self-model). M3, with `best_hours` default from M0."""
+"""Public schemas for profile (analytics + self-model). M3, with `best_hours` default from M0.
+
+Stats radar (2026-11): configurable attributes scored 0–100 from weighted sources, plus immutable
+snapshots so each attribute's history is visible over time. Rules: README.md "Stats radar".
+"""
 
 from __future__ import annotations
 
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from backend.core.clock import DayKey, WeekKey
 from backend.core.types import SkipReason, TrackKey
+from backend.modules.profile.enums import SnapshotTrigger, StatSourceKind
 
 
 class DailyStat(BaseModel):
@@ -74,12 +79,6 @@ class AvoidedTrack(BaseModel):
     top_reason: SkipReason | None
 
 
-class SkillRadarAxis(BaseModel):
-    track_key: TrackKey
-    score: float = Field(ge=0, le=100)
-    basis: str
-
-
 class AccuracyTrendPoint(BaseModel):
     week_key: WeekKey
     label: str
@@ -97,6 +96,177 @@ class OperatingManual(BaseModel):
     version: int
     source: str = Field(description="rule | llm")
     sections: list[ManualSection]
+
+
+# --- stats radar -------------------------------------------------------------------------
+
+ATTRIBUTE_KEY_PATTERN = r"^[a-z0-9_]{1,40}$"
+MIN_ACTIVE_ATTRIBUTES = 3
+MAX_ACTIVE_ATTRIBUTES = 10
+DEFAULT_PRACTICE_WINDOW_DAYS = 90
+FULL_CONFIDENCE_ATTEMPTS = 40  # tutor_area / track_practice: n attempts for confidence 1.0
+FULL_CONFIDENCE_ITEMS = 5  # track_progress: n curriculum items for confidence 1.0
+SELF_RATING_CONFIDENCE = 0.3
+TUTOR_AREAS = ("Prob", "Stats", "Fin", "Code")
+
+
+class StatSourceIn(BaseModel):
+    """One weighted input to an attribute. `ref` is a tutor area (Prob/Stats/Fin/Code) for
+    `tutor_area`, a track key for `track_practice` / `track_progress`, and unused for `self_rating`.
+    """
+
+    kind: StatSourceKind
+    ref: str | None = Field(default=None, max_length=40)
+    topic_prefix: str | None = Field(
+        default=None,
+        max_length=40,
+        description="tutor_area: only topics whose name starts with this",
+    )
+    exclude_prefix: str | None = Field(
+        default=None,
+        max_length=40,
+        description="tutor_area: skip topics whose name starts with this",
+    )
+    window_days: int | None = Field(
+        default=None, ge=1, le=3650, description="track_practice: accuracy window; None = 90 days"
+    )
+    weight: float = Field(default=1.0, gt=0, le=10)
+    fallback: bool = Field(
+        default=False, description="counted only when no non-fallback source has data"
+    )
+    value: float | None = Field(
+        default=None, ge=0, le=100, description="self_rating: the hand-set score (None = no data)"
+    )
+
+
+class StatSourceOut(StatSourceIn):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    sort_order: int
+    value_day: DayKey | None = Field(
+        default=None, description="self_rating: the day `value` was last changed"
+    )
+
+
+class StatAttributeCreate(BaseModel):
+    key: str = Field(pattern=ATTRIBUTE_KEY_PATTERN)
+    name: str = Field(min_length=1, max_length=80)
+    sort_order: int = 0
+    active: bool = True
+    sources: list[StatSourceIn] = Field(default_factory=list)
+
+
+class StatAttributeUpdate(BaseModel):
+    """PUT semantics: replaces name, sort_order, active and the whole source list.
+    The key is fixed."""
+
+    name: str = Field(min_length=1, max_length=80)
+    sort_order: int = 0
+    active: bool = True
+    sources: list[StatSourceIn] = Field(default_factory=list)
+
+
+class StatAttributeOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    key: str
+    name: str
+    sort_order: int
+    active: bool
+    sources: list[StatSourceOut]
+    created_at: datetime
+    updated_at: datetime
+
+
+class SourceScore(BaseModel):
+    """How one source contributed to an axis. `used` is False when it had no data, or when it is a
+    fallback that was not needed."""
+
+    kind: StatSourceKind
+    ref: str | None
+    weight: float
+    fallback: bool
+    used: bool
+    score: float | None = Field(ge=0, le=100)
+    confidence: float = Field(ge=0, le=1)
+    n: int = Field(ge=0, description="evidence: attempts, curriculum items; 0 for self_rating")
+    basis: str
+
+
+class SkillRadarAxis(BaseModel):
+    attribute_key: str
+    name: str
+    score: float | None = Field(ge=0, le=100, description="None = no data (never 0)")
+    confidence: float = Field(ge=0, le=1)
+    basis: str
+    sources: list[SourceScore] = Field(default_factory=list)
+
+
+class StatsRadar(BaseModel):
+    computed_at: datetime
+    day_key: DayKey
+    axes: list[SkillRadarAxis] = Field(description="active attributes in sort order")
+    strengths: list[str] = Field(description="attribute keys: top 2 by score among axes with data")
+    weaknesses: list[str] = Field(
+        description="attribute keys: bottom 2 among axes with data, never overlapping strengths"
+    )
+
+
+class SnapshotCreate(BaseModel):
+    label: str | None = Field(default=None, max_length=80)
+    note: str | None = Field(default=None, max_length=2000)
+
+
+class SnapshotValueOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    attribute_key: str
+    attribute_name: str
+    score: float | None
+    confidence: float
+    basis: str
+
+
+class SnapshotOut(BaseModel):
+    id: int
+    taken_at: datetime
+    day_key: DayKey
+    label: str | None
+    note: str | None
+    trigger: SnapshotTrigger
+    values: list[SnapshotValueOut] = Field(description="attributes' sort order at the time")
+
+
+class SnapshotSummary(BaseModel):
+    id: int
+    taken_at: datetime
+    day_key: DayKey
+    label: str | None
+    note: str | None
+    trigger: SnapshotTrigger
+    attribute_count: int
+    mean_score: float | None = Field(description="mean over values with data; None if none")
+
+
+class HistoryPoint(BaseModel):
+    snapshot_id: int
+    taken_at: datetime
+    day_key: DayKey
+    label: str | None
+    trigger: SnapshotTrigger
+    score: float | None
+    confidence: float
+
+
+class StatHistory(BaseModel):
+    attribute_key: str
+    name: str = Field(description="current name, else the last name recorded in a snapshot")
+    points: list[HistoryPoint] = Field(description="oldest first")
+    current: SkillRadarAxis | None = Field(
+        description="live value; None when the attribute is deleted or inactive"
+    )
 
 
 class ProfileOverview(BaseModel):

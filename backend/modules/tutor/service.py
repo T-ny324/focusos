@@ -22,6 +22,8 @@ from backend.core.clock import (
     shift_day,
     tz,
 )
+from backend.core.domain_events import TutorSessionEnded
+from backend.core.events import bus
 from backend.core.types import QuestionKind, QuestionOutcome
 from backend.modules.practice.schemas import QuestionCreate
 from backend.modules.practice.service import PracticeService
@@ -312,6 +314,8 @@ class TutorService:
             raise SessionStateError(f"session {row.id} has already ended")
         self._finish(row, now_utc(), gains, habits_observed, next_session_plan or [])
         self.session.commit()
+        attempts = int((row.summary or {}).get("attempts", 0))
+        bus.publish(TutorSessionEnded(session_id=row.id, day_key=row.day_key, attempts=attempts))
         return _session_out(row)
 
     def _finish(
@@ -506,7 +510,9 @@ class TutorService:
         ]
 
     # --- mastery --------------------------------------------------------------------
-    def _mastery_out(self, topic: TutorTopic, m: TutorMastery | None) -> schemas.MasteryOut:
+    def _mastery_out(
+        self, topic: TutorTopic, m: TutorMastery | None, attempts: int = 0
+    ) -> schemas.MasteryOut:
         level = m.level if m else 0
         return schemas.MasteryOut(
             area=topic.area,
@@ -517,11 +523,25 @@ class TutorService:
             last_seen=m.last_seen if m else None,
             next_due=m.next_due if m else None,
             notes=m.notes if m else None,
+            attempts=attempts,
         )
 
+    def _attempt_counts(self) -> dict[int, int]:
+        rows = self.session.execute(
+            select(TutorAttempt.topic_id, func.count(TutorAttempt.id)).group_by(
+                TutorAttempt.topic_id
+            )
+        )
+        return {int(topic_id): int(n) for topic_id, n in rows}
+
     def mastery(self) -> list[schemas.MasteryOut]:
+        """One row per active topic, with the attempt count the profile's stats radar uses."""
         rows = {m.topic_id: m for m in self.session.scalars(select(TutorMastery))}
-        return [self._mastery_out(t, rows.get(t.id)) for t in self._topic_rows(None, False)]
+        counts = self._attempt_counts()
+        return [
+            self._mastery_out(t, rows.get(t.id), counts.get(t.id, 0))
+            for t in self._topic_rows(None, False)
+        ]
 
     def update_mastery(
         self, area: TutorArea, topic: str, level: int, notes: str | None = None
@@ -535,7 +555,7 @@ class TutorService:
             m.notes = notes
         m.updated_at = now_utc()
         self.session.commit()
-        return self._mastery_out(t, m)
+        return self._mastery_out(t, m, self._attempt_counts().get(t.id, 0))
 
     # --- error tags -----------------------------------------------------------------
     def error_tag_counts(

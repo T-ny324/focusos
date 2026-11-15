@@ -164,7 +164,7 @@ Interview deadlines were **not** duplicated: `add_deadline` writes to the existi
    port 8399, launches the MCP server over stdio, starts a session, logs two attempts, ends it and prints
    `get_mastery`. Nothing is written to the real database. (`--live` runs it against the real app.)
 3. Open (or restart) Claude Desktop → Settings → Developer: "focusos" should be listed as running. In a new chat
-   the tools icon shows 14 tools; ask "list my tutor topics" to see `list_topics` fire.
+   the tools icon shows 17 tools; ask "list my tutor topics" to see `list_topics` fire.
 4. Logs: Claude Desktop → Settings → Developer → Open Logs Folder → `mcp-server-focusos.log` (the server
    logs to stderr only; stdout is the protocol).
 
@@ -183,6 +183,9 @@ Interview deadlines were **not** duplicated: `add_deadline` writes to the existi
 | `add_habit_note` / `get_habit_notes` | `text` / — | note / list (oldest first) |
 | `add_deadline` / `get_deadlines` | `firm`, `date`, `format` / — | the application row as `{application_id, firm, role, date, stage, days_until, format}` / upcoming interviews soonest first |
 | `list_topics` / `add_topic` | `area?` / `area`, `topic` | topics / the new topic |
+| `get_stats` | — | Tony's attribute radar: `{computed_at, day_key, attributes: [{attribute_key, name, score (0–100 or null = no data), confidence (0–1), basis}], strengths, weaknesses}` |
+| `save_stats_snapshot` | `label?`, `note?` | the saved snapshot `{snapshot_id, taken_at, day_key, label, trigger, values[]}`; use it at the end of a study day |
+| `get_stats_history` | `attribute_key` | `{attribute_key, name, points: [{day_key, taken_at, label, trigger, score, confidence}] (oldest first), current}` |
 
 Enum arguments are typed as literals in the tool schema, so the valid values are visible to the tutor;
 invalid values are rejected with a message listing them.

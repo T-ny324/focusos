@@ -5,6 +5,8 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from sqlalchemy.orm import Session
 
+from backend.core.domain_events import TutorSessionEnded
+from backend.core.events import bus
 from backend.modules.practice.service import PracticeService
 from backend.modules.tutor import schemas
 from backend.modules.tutor.enums import (
@@ -447,3 +449,35 @@ def test_attempt_and_end_default_to_open_session(svc: TutorService) -> None:
     assert ended.summary is not None and ended.summary.attempts == 1
     with pytest.raises(SessionNotFoundError):
         svc.current_session()
+
+
+def test_end_session_publishes_event_with_attempt_count(svc: TutorService) -> None:
+    sid = open_session(svc)
+    svc.log_attempt(attempt(sid))
+    svc.log_attempt(attempt(sid, item="Birthday paradox"))
+    before = len(bus.published)
+    svc.end_session(sid, "g", None, [])
+    events = [e for e in bus.published[before:] if isinstance(e, TutorSessionEnded)]
+    assert len(events) == 1
+    assert events[0].session_id == sid and events[0].attempts == 2
+    assert events[0].day_key == TODAY
+    # imports never publish it
+    before = len(bus.published)
+    svc.import_session(
+        schemas.SessionImport.model_validate(
+            {"mode": "learn", "goal": "old", "attempts": [], "next_session_plan": []}
+        )
+    )
+    assert not any(isinstance(e, TutorSessionEnded) for e in bus.published[before:])
+
+
+def test_mastery_reports_attempt_counts(svc: TutorService) -> None:
+    sid = open_session(svc)
+    svc.log_attempt(attempt(sid))
+    svc.log_attempt(attempt(sid, item="Birthday paradox", result="wrong"))
+    svc.log_attempt(attempt(sid, topic="Conditional probability"))
+    by_topic = {m.topic: m for m in svc.mastery()}
+    assert by_topic["Expectation"].attempts == 2
+    assert by_topic["Conditional probability"].attempts == 1
+    assert by_topic["Regression"].attempts == 0
+    assert svc.update_mastery(TutorArea.PROB, "Expectation", 3).attempts == 2

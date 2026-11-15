@@ -1,4 +1,4 @@
-"""Endpoint tests against the seeded app (12 tracks incl. `tradinginterview`)."""
+"""Endpoint tests against the seeded app (14 tracks incl. `tradinginterview`)."""
 
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ def test_status_reports_implemented(client: TestClient) -> None:
 
 def test_list_and_patch_tracks_still_work(client: TestClient) -> None:
     keys = [t["key"] for t in client.get("/api/tracks").json()]
-    assert keys[0] == "tradinginterview" and len(keys) == 12
+    assert keys[0] == "tradinginterview" and len(keys) == 14
     r = client.patch("/api/tracks/fpga", json={"weekly_target_minutes": 300})
     assert r.status_code == 200 and r.json()["weekly_target_minutes"] == 300
     assert client.patch("/api/tracks/nope", json={"weight": 1}).status_code == 404
@@ -163,7 +163,7 @@ def test_progress_summary_covers_every_active_seeded_track(
     r = client.get("/api/tracks/progress")
     assert r.status_code == 200
     rows = {row["track_key"]: row for row in r.json()}
-    assert len(rows) == 11 and "puzzles" not in rows
+    assert len(rows) == 13 and "puzzles" not in rows
     assert r.json()[0]["track_key"] == "tradinginterview"  # seeded order
     ti = rows["tradinginterview"]
     assert ti == {

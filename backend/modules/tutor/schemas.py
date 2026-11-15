@@ -221,6 +221,7 @@ class MasteryOut(BaseModel):
     last_seen: DayKey | None
     next_due: DayKey | None
     notes: str | None
+    attempts: int = Field(default=0, description="attempts logged on this topic (all sessions)")
 
 
 class MasteryUpdate(_In):

@@ -1,0 +1,38 @@
+# Stats radar attributes (Profile > Stats). The profile module's seed hook inserts these ONLY when the
+# stat_attributes table is empty, so anything you edit or delete in Settings stays that way.
+# Source kinds: tutor_area (ref = Prob/Stats/Fin/Code, optional topic_prefix / exclude_prefix),
+# track_practice (ref = track key with practice questions: probability, brainteasers, leetcode),
+# track_progress (ref = track key; curriculum-item progress), self_rating (value 0-100, set in Settings).
+stats:
+  attributes:
+    - key: probability
+      name: Probability
+      sources:
+        - { kind: tutor_area, ref: Prob }
+        - { kind: track_practice, ref: probability }
+        - { kind: track_practice, ref: brainteasers }
+    - key: maths_stats
+      name: Maths/Stats
+      sources:
+        - { kind: tutor_area, ref: Stats }
+        - { kind: tutor_area, ref: Fin }
+    - key: programming_dsa
+      name: Programming (DSA)
+      sources:
+        - { kind: tutor_area, ref: Code, exclude_prefix: "ML:" }
+        - { kind: track_practice, ref: leetcode }
+    - key: ml_engineering
+      name: ML engineering
+      sources:
+        - { kind: tutor_area, ref: Code, topic_prefix: "ML:" }
+        - { kind: track_progress, ref: ml_pipelines }
+    - key: wifi_scanner
+      name: WiFi scanner project
+      sources:
+        - { kind: track_progress, ref: wifi_scanner }
+        - { kind: self_rating, fallback: true } # counts only while the track has no milestones
+    - key: hardware_dsp
+      name: Hardware/DSP
+      sources:
+        - { kind: track_progress, ref: fpga }
+        - { kind: track_progress, ref: dsp_projects }

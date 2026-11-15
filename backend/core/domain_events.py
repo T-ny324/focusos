@@ -206,6 +206,18 @@ class WeeklyReviewCompleted(DomainEvent):
     week_key: WeekKey
 
 
+# --- tutor --------------------------------------------------------------------
+
+
+@dataclass(frozen=True, kw_only=True)
+class TutorSessionEnded(DomainEvent):
+    """A Claude-tutor session was closed (not published for historical imports)."""
+
+    session_id: int
+    day_key: DayKey
+    attempts: int
+
+
 # --- agents -------------------------------------------------------------------
 
 
@@ -237,5 +249,6 @@ ALL_EVENTS: tuple[type[DomainEvent], ...] = (
     MorningPlanDone,
     DayShutdown,
     WeeklyReviewCompleted,
+    TutorSessionEnded,
     ProposalDecided,
 )
