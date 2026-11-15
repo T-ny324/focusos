@@ -288,6 +288,7 @@ class ProfileService:
                 day_key=snap.day_key,
                 label=snap.label,
                 trigger=snap.trigger,
+                attribute_name=val.attribute_name,
                 score=val.score,
                 confidence=val.confidence,
             )
@@ -517,11 +518,11 @@ class _Radar:
             return 0, 0
         cache_key = (ref, window)
         if cache_key not in self._practice:
-            rows = PracticeService(self.session).list_questions(
-                start=shift_day(today_key(), -window), kind=kind, limit=1000
+            # Last `window` day keys including today, hence -(window - 1); aggregate, never capped.
+            counts = PracticeService(self.session).outcome_counts(
+                kind=kind, start=shift_day(today_key(), -(window - 1))
             )
-            solved = sum(1 for q in rows if q.outcome == QuestionOutcome.SOLVED)
-            self._practice[cache_key] = (solved, len(rows))
+            self._practice[cache_key] = (counts[QuestionOutcome.SOLVED], sum(counts.values()))
         return self._practice[cache_key]
 
     def _track_progress(self, ref: str) -> scoring.SourceResult:

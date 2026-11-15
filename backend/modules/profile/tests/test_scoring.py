@@ -125,3 +125,19 @@ def test_rank_few_axes_strengths_win_middle() -> None:
     assert scoring.rank([("a", None)]) == ([], [])
     s, w = scoring.rank([("a", 5), ("b", 5), ("c", 5)])
     assert set(s).isdisjoint(w) and len(s) + len(w) == 3
+
+
+def test_combine_uses_exact_per_source_values_not_rounded_ones() -> None:
+    """5/40 and 19/40 attempts: confidences 0.125 and 0.475, mean 0.30.
+    Combining the rounded 0.12 and 0.47 would give 0.29."""
+    a = scoring.score_track_practice("x", 2, 5)
+    b = scoring.score_track_practice("y", 8, 19)
+    assert (a.confidence, b.confidence) == (0.12, 0.47)  # displayed, rounded
+    c = scoring.combine(
+        [scoring.WeightedSource(1.0, False, a), scoring.WeightedSource(1.0, False, b)]
+    )
+    assert c.confidence == 0.3
+    assert c.score == round((40 + 8 / 19 * 100) / 2, 1)  # exact 42.105…, not the rounded 42.1
+    # a result built without raw values (e.g. by hand) still combines
+    plain = scoring.SourceResult(score=10.0, n=1, confidence=0.5, basis="b")
+    assert scoring.combine([scoring.WeightedSource(1.0, False, plain)]).score == 10.0

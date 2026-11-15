@@ -208,6 +208,28 @@ class PracticeService:
         """Used by planner MVD status. Every kind is present (0 where empty)."""
         return self.today(day_key).by_kind
 
+    def outcome_counts(
+        self,
+        *,
+        kind: QuestionKind | None = None,
+        start: DayKey | None = None,
+        end: DayKey | None = None,
+    ) -> dict[QuestionOutcome, int]:
+        """Questions per outcome over an inclusive day-key range; every outcome is present (0 where
+        empty). An aggregate query, so unlike `list_questions` it is never capped. Used by the
+        profile stats radar for practice accuracy."""
+        stmt = select(Question.outcome, func.count(Question.id)).group_by(Question.outcome)
+        if kind is not None:
+            stmt = stmt.where(Question.kind == kind)
+        if start is not None:
+            stmt = stmt.where(Question.day_key >= start)
+        if end is not None:
+            stmt = stmt.where(Question.day_key <= end)
+        counts = {outcome: 0 for outcome in QuestionOutcome}
+        for outcome, n in self.session.execute(stmt):
+            counts[QuestionOutcome(outcome)] = int(n)
+        return counts
+
     def topic_stats(
         self, *, start: DayKey | None = None, end: DayKey | None = None
     ) -> list[schemas.TopicStat]:

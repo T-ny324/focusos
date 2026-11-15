@@ -93,14 +93,17 @@ export function StatsRadar({
 
   return (
     <div role="img" aria-label="Stats radar chart">
-      <ResponsiveContainer width="100%" height={320}>
+      <ResponsiveContainer width="100%" height={400}>
         <RadarChart
           data={data}
-          outerRadius="70%"
-          margin={{ top: 8, right: 48, bottom: 8, left: 48 }}
+          outerRadius="78%"
+          margin={{ top: 12, right: 24, bottom: 12, left: 24 }}
         >
           <PolarGrid stroke={c.border} />
-          <PolarAngleAxis dataKey="label" tick={{ fill: c.muted, fontSize: 12 }} />
+          <PolarAngleAxis
+            dataKey="label"
+            tick={(p: unknown) => <AngleTick props={p} fill={c.muted} />}
+          />
           <PolarRadiusAxis
             angle={90}
             domain={[0, 100]}
@@ -142,5 +145,37 @@ export function StatsRadar({
         </RadarChart>
       </ResponsiveContainer>
     </div>
+  )
+}
+
+interface TickProps {
+  x: number
+  y: number
+  textAnchor?: 'start' | 'middle' | 'end'
+  payload: { value: string }
+}
+
+function isTickProps(v: unknown): v is TickProps {
+  if (typeof v !== 'object' || v === null) return false
+  const t = v as Record<string, unknown>
+  return typeof t.x === 'number' && typeof t.y === 'number' && typeof t.payload === 'object'
+}
+
+/** Axis label hugging its vertex: anchored by side, nudged 4 px outwards from the centre. */
+function AngleTick({ props, fill }: { props: unknown; fill: string }) {
+  if (!isTickProps(props)) return <g />
+  const { x, y, textAnchor, payload } = props
+  const dx = textAnchor === 'start' ? 4 : textAnchor === 'end' ? -4 : 0
+  return (
+    <text
+      x={x + dx}
+      y={y}
+      textAnchor={textAnchor}
+      dominantBaseline="central"
+      fill={fill}
+      fontSize={12}
+    >
+      {payload.value}
+    </text>
   )
 }

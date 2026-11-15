@@ -104,7 +104,7 @@ function StatsCard({ onSave }: { onSave: () => void }) {
       <div className="space-y-3">
         <StatsRadar
           rows={rows}
-          comparedLabel={showCompared && compared.data ? comparedHeader : null}
+          comparedLabel={showCompared && compared.data !== undefined ? comparedHeader : null}
         />
         <div className="space-y-1">
           <Chips title="Strengths" keys={ranked.strengths} axes={server.axes} />
@@ -113,6 +113,7 @@ function StatsCard({ onSave }: { onSave: () => void }) {
         <StatsTable
           rows={rows}
           comparedHeader={showCompared ? comparedHeader : null}
+          comparedLoading={compared.isLoading}
           selectedKey={selected}
           onSelect={(k) => setSelected((cur) => (cur === k ? null : k))}
         />

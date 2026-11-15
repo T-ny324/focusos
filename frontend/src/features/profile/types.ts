@@ -116,6 +116,8 @@ export interface SnapshotSummary {
 
 export interface HistoryPoint {
   snapshot_id: number
+  /** The attribute's name as stored in that snapshot. */
+  attribute_name: string
   taken_at: string
   day_key: string
   label: string | null

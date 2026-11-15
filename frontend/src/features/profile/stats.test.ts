@@ -196,6 +196,7 @@ describe('toHistoryPoints', () => {
         points: [
           {
             snapshot_id: 1,
+            attribute_name: 'Old A',
             taken_at: 't',
             day_key: '2026-10-01',
             label: null,
@@ -208,6 +209,7 @@ describe('toHistoryPoints', () => {
       },
       '2026-11-15',
     )
+    expect(pts[0].name).toBe('Old A')
     expect(pts.map((p) => [p.idx, p.title, p.score])).toEqual([
       [0, 'weekly', 40],
       [1, 'now', 55],

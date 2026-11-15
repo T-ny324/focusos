@@ -39,7 +39,7 @@ Each source yields `(score | None, n, confidence, basis)`:
 | kind | score | n (evidence) | confidence | basis example |
 |---|---|---|---|---|
 | `tutor_area` (`ref` = Prob/Stats/Fin/Code; optional `topic_prefix` / `exclude_prefix` on the topic *name*) | mean(level)/4 × 100 over **seen** topics (level > 0 or `last_seen` set) | attempts on those topics (`MasteryOut.attempts`) | min(1, n/40) | `Prob: 5/7 topics seen, mean 2.4/4; 37 attempts` |
-| `track_practice` (`ref` = track key; kind map probability→probability, brainteasers→brainteaser, leetcode→leetcode; other tracks have no questions) | solved / attempts × 100 over the last `window_days` (default 90; `hint` is not solved) | attempts | min(1, n/40) | `probability: 11/32 solved in 90 d (34%)` |
+| `track_practice` (`ref` = track key; kind map probability→probability, brainteasers→brainteaser, leetcode→leetcode; other tracks have no questions) | solved / attempts × 100 over the last `window_days` day keys **including today** (default 90, i.e. today−89 … today; `hint` is not solved; counted with `PracticeService.outcome_counts`, never capped) | attempts | min(1, n/40) | `probability: 11/32 solved in 90 d (34%)` |
 | `track_progress` (`ref` = track key) | mean `progress_pct` over the track's curriculum items (done = 100) | items | min(1, n/5) | `wifi_scanner: 2/6 items done, mean 38%` |
 | `self_rating` | `value` | 0 | 0.3 fixed | `self-rated 40/100 on 2026-11-15` |
 
@@ -56,8 +56,10 @@ axes, strengths win ties for the middle).
   - never a second **automatic** snapshot (weekly or tutor_session) on the same `day_key`;
   - `weekly`: on `DayShutdown`, only if no weekly snapshot exists in that ISO week
     (`core.clock.week_key_for` / `week_bounds`) → the first shutdown of each week;
-  - `tutor_session`: on `TutorSessionEnded` with `attempts ≥ 1`, only when pref
-    `stats_snapshot_on_tutor_session` is true (seeded `true`).
+  - `tutor_session`: on `TutorSessionEnded` (dated by the session's **end** time) with `attempts ≥ 1`,
+    only when pref `stats_snapshot_on_tutor_session` is true (seeded `true`).
+  - Consequence of the per-day rule: a tutor-session snapshot on the day of the week's first shutdown
+    stands in for that week's weekly snapshot (the weekly one is not deferred to another day).
 - Handlers (`events.py`) open their own session via `core.db.session_factory()` and never raise.
 
 ### Endpoints (`/api/profile`)
@@ -72,7 +74,7 @@ axes, strengths win ties for the middle).
 | GET | `/stats/snapshots?limit=` | → `[SnapshotSummary]` newest first |
 | POST | `/stats/snapshots` | `SnapshotCreate` → 201 `SnapshotOut` (trigger `manual`) |
 | GET | `/stats/snapshots/{id}` | → `SnapshotOut` |
-| GET | `/stats/history?attribute_key=` | → `StatHistory` (404 if the key has neither an attribute nor history) |
+| GET | `/stats/history?attribute_key=` | → `StatHistory`; each point carries `attribute_name` as stored in that snapshot (404 if the key has neither an attribute nor history) |
 Errors: `LookupError` → 404, `AttributeExistsError` / `AttributeLimitError` → 409, other `ValueError` → 422
 (e.g. `tutor_area` with a `ref` that is not Prob/Stats/Fin/Code, a track source without `ref`).
 

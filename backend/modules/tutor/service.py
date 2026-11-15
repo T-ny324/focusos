@@ -315,7 +315,8 @@ class TutorService:
         self._finish(row, now_utc(), gains, habits_observed, next_session_plan or [])
         self.session.commit()
         attempts = int((row.summary or {}).get("attempts", 0))
-        bus.publish(TutorSessionEnded(session_id=row.id, day_key=row.day_key, attempts=attempts))
+        ended_day = day_key_for(ensure_utc(row.ended_at or now_utc()))  # the END day, not the start
+        bus.publish(TutorSessionEnded(session_id=row.id, day_key=ended_day, attempts=attempts))
         return _session_out(row)
 
     def _finish(

@@ -64,6 +64,8 @@ interval_after, day_key, created_at — one row per `review()` call.
 - **today(day_key)**: total, `by_kind` with every `QuestionKind` present (0 where empty), solved,
   failed_or_hint, `due_reviews` (0 until M2). `counts_by_kind(day_key)` returns the same dict for the
   planner's minimum-viable-day check.
+- **outcome_counts(kind, start, end)**: `{outcome: n}` over an inclusive range (aggregate, never capped;
+  the profile stats radar uses it for practice accuracy).
 - **topic_stats(start, end)**: per (topic, kind) over an inclusive range: attempts, solved,
   accuracy = solved/attempts, avg_minutes over rows that have `time_minutes` (`None` if none),
   last_attempt_day. Sorted weakest first: accuracy asc, attempts desc, topic, kind. Untagged questions

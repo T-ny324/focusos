@@ -23,10 +23,23 @@ BASIS_MAX_LEN = 300
 
 @dataclass(frozen=True)
 class SourceResult:
+    """`score`/`confidence` are rounded for display; `combine` uses the exact values so an
+    attribute is never double-rounded."""
+
     score: float | None
     n: int
     confidence: float
     basis: str
+    raw_score: float | None = None
+    raw_confidence: float | None = None
+
+    @property
+    def exact_score(self) -> float | None:
+        return self.score if self.raw_score is None else self.raw_score
+
+    @property
+    def exact_confidence(self) -> float:
+        return self.confidence if self.raw_confidence is None else self.raw_confidence
 
 
 @dataclass(frozen=True)
@@ -82,14 +95,18 @@ def score_tutor_area(
         return _no_data(f"{area}: no topics seen yet ({len(chosen)} topics)")
     mean_level = sum(t.level for t in seen) / len(seen)
     attempts = sum(t.attempts for t in seen)
+    raw_score = mean_level / MAX_LEVEL * 100
+    raw_conf = min(1.0, attempts / FULL_CONFIDENCE_ATTEMPTS)
     return SourceResult(
-        score=round(mean_level / MAX_LEVEL * 100, 1),
+        score=round(raw_score, 1),
         n=attempts,
-        confidence=round(min(1.0, attempts / FULL_CONFIDENCE_ATTEMPTS), 2),
+        confidence=round(raw_conf, 2),
         basis=(
             f"{area}: {len(seen)}/{len(chosen)} topics seen, mean {mean_level:.1f}/{MAX_LEVEL}; "
             f"{attempts} attempts"
         ),
+        raw_score=raw_score,
+        raw_confidence=raw_conf,
     )
 
 
@@ -101,11 +118,14 @@ def score_track_practice(
     if attempts <= 0:
         return _no_data(f"{ref}: no questions in {window} d")
     pct = solved / attempts * 100
+    raw_conf = min(1.0, attempts / FULL_CONFIDENCE_ATTEMPTS)
     return SourceResult(
         score=round(pct, 1),
         n=attempts,
-        confidence=round(min(1.0, attempts / FULL_CONFIDENCE_ATTEMPTS), 2),
+        confidence=round(raw_conf, 2),
         basis=f"{ref}: {solved}/{attempts} solved in {window} d ({pct:.0f}%)",
+        raw_score=pct,
+        raw_confidence=raw_conf,
     )
 
 
@@ -115,11 +135,14 @@ def score_track_progress(ref: str, progress: Sequence[int], done: int) -> Source
     if n == 0:
         return _no_data(f"{ref}: no curriculum items")
     mean = sum(progress) / n
+    raw_conf = min(1.0, n / FULL_CONFIDENCE_ITEMS)
     return SourceResult(
         score=round(mean, 1),
         n=n,
-        confidence=round(min(1.0, n / FULL_CONFIDENCE_ITEMS), 2),
+        confidence=round(raw_conf, 2),
         basis=f"{ref}: {done}/{n} items done, mean {mean:.0f}%",
+        raw_score=mean,
+        raw_confidence=raw_conf,
     )
 
 
@@ -148,8 +171,8 @@ def combine(sources: Sequence[WeightedSource]) -> Combined:
     if not chosen:
         return Combined(score=None, confidence=0.0, basis=NO_DATA_BASIS, used=used)
     total = sum(sources[i].weight for i in chosen)
-    score = sum(sources[i].weight * (sources[i].result.score or 0.0) for i in chosen) / total
-    conf = sum(sources[i].weight * sources[i].result.confidence for i in chosen) / total
+    score = sum(sources[i].weight * (sources[i].result.exact_score or 0.0) for i in chosen) / total
+    conf = sum(sources[i].weight * sources[i].result.exact_confidence for i in chosen) / total
     basis = " | ".join(sources[i].result.basis for i in chosen)
     if len(basis) > BASIS_MAX_LEN:
         basis = basis[: BASIS_MAX_LEN - 1] + "…"

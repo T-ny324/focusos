@@ -239,3 +239,11 @@ another module; they list such needs under "Needs from integration".
   MCP tools `get_stats` / `save_stats_snapshot` / `get_stats_history`. Chart colours were validated with the
   dataviz palette checker per theme: dark current `#5b8def` / compared `#c4860a`, light `#2f5fd0` / `#b45309`
   (the accent token itself fails the dark lightness band). Migration `b603b06f5df7`.
+- 2026-11-15 **Stats radar review fixes.** `TutorSessionEnded.day_key` is the session's *end* day (a session
+  straddling the 04:00 rollover belongs to the day it ended). A practice window of N days means the last N day keys
+  including today (today−(N−1) … today), counted with the new uncapped `PracticeService.outcome_counts` rather
+  than `list_questions` (which caps at 1000). `HistoryPoint.attribute_name` stores the name at snapshot time so
+  renames and re-used keys stay readable. The one-automatic-snapshot-per-day rule means a tutor-session snapshot
+  on the week's first shutdown day stands in for that week's weekly snapshot (documented, not changed).
+  Per-source scores/confidences are rounded for display only; `combine` uses the exact values.
+  `seed/tutor.yaml` now carries the 12 "ML:" Code topics so a fresh DB matches the `ml_engineering` attribute.

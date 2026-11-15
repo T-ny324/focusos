@@ -256,6 +256,7 @@ class HistoryPoint(BaseModel):
     day_key: DayKey
     label: str | None
     trigger: SnapshotTrigger
+    attribute_name: str = Field(description="the attribute's name when the snapshot was taken")
     score: float | None
     confidence: float
 

@@ -220,6 +220,8 @@ export function compareTitle(s: Pick<SnapshotSummary, 'label' | 'trigger' | 'day
 
 export interface HistoryChartPoint {
   idx: number
+  /** Name stored in the snapshot (null for the live "now" point). */
+  name: string | null
   day: string
   title: string
   score: number | null
@@ -229,6 +231,7 @@ export interface HistoryChartPoint {
 export function toHistoryPoints(h: StatHistory, nowDay: string | null): HistoryChartPoint[] {
   const pts: HistoryChartPoint[] = h.points.map((p, i) => ({
     idx: i,
+    name: p.attribute_name,
     day: p.day_key,
     title: p.label ?? p.trigger.replace('_', ' '),
     score: p.score,
@@ -237,6 +240,7 @@ export function toHistoryPoints(h: StatHistory, nowDay: string | null): HistoryC
   if (h.current) {
     pts.push({
       idx: pts.length,
+      name: null,
       day: nowDay ?? 'now',
       title: 'now',
       score: h.current.score,

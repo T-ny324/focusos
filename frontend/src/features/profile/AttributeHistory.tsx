@@ -47,6 +47,9 @@ export function AttributeHistory({
       <div className="rounded-md border border-border bg-panel p-2 text-xs text-fg shadow-lg">
         <div className="font-medium">{p.title}</div>
         <div className="text-muted">{p.day}</div>
+        {p.name !== null && p.name !== h.name ? (
+          <div className="text-muted">Named “{p.name}” then</div>
+        ) : null}
         <div className="mt-1 text-muted">
           Score: <span className="text-fg">{formatScore(p.score)}</span>
           {p.score === null ? null : ` · confidence ${confidenceLabel(p.confidence)}`}

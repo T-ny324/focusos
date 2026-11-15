@@ -4,12 +4,15 @@ import { confidenceLabel, deltaOf, formatDelta, formatScore, type StatRow } from
 export function StatsTable({
   rows,
   comparedHeader,
+  comparedLoading = false,
   selectedKey,
   onSelect,
 }: {
   rows: readonly StatRow[]
   /** Header for the compared column; null hides it. */
   comparedHeader: string | null
+  /** Compared snapshot detail still loading: show “…” instead of a misleading “no data”. */
+  comparedLoading?: boolean
   selectedKey: string | null
   onSelect: (key: string) => void
 }) {
@@ -67,7 +70,7 @@ export function StatsTable({
                     <td
                       className={`py-1.5 pr-3 text-right tabular-nums ${r.compared === null ? 'text-muted' : ''}`}
                     >
-                      {formatScore(r.compared)}
+                      {comparedLoading ? '…' : formatScore(r.compared)}
                     </td>
                     <td
                       className={`py-1.5 pr-3 text-right tabular-nums ${
@@ -78,7 +81,7 @@ export function StatsTable({
                             : 'text-bad'
                       }`}
                     >
-                      {formatDelta(delta)}
+                      {comparedLoading ? '…' : formatDelta(delta)}
                     </td>
                   </>
                 ) : null}

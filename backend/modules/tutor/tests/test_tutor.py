@@ -481,3 +481,16 @@ def test_mastery_reports_attempt_counts(svc: TutorService) -> None:
     assert by_topic["Conditional probability"].attempts == 1
     assert by_topic["Regression"].attempts == 0
     assert svc.update_mastery(TutorArea.PROB, "Expectation", 3).attempts == 2
+
+
+def test_end_session_event_is_dated_by_the_end_time(svc: TutorService, freeze: Freeze) -> None:
+    """A session that straddles the 04:00 rollover belongs to the day it ended."""
+    freeze(datetime(2026, 11, 6, 2, 30, tzinfo=UTC))  # 02:30 London: still day 2026-11-05
+    sid = open_session(svc)
+    assert svc.get_session(sid).day_key == "2026-11-05"
+    svc.log_attempt(attempt(sid))
+    freeze(datetime(2026, 11, 6, 5, 0, tzinfo=UTC))  # after the rollover
+    before = len(bus.published)
+    svc.end_session(sid, None, None, [])
+    event = next(e for e in bus.published[before:] if isinstance(e, TutorSessionEnded))
+    assert event.day_key == "2026-11-06" and event.attempts == 1

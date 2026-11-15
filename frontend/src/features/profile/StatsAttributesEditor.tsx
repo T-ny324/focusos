@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Button, Input, Select, useToast, type SelectOption } from '@/components/ui'
 import { useTracks, type Track } from '@/features/tracks'
 import { useAttributes, useCreateAttribute, useDeleteAttribute, useUpdateAttribute } from './api'
@@ -59,7 +59,8 @@ function NumInput({
   step,
   allowEmpty = false,
   label,
-  className = '',
+  placeholder,
+  className = 'w-full',
 }: {
   value: number | null
   onValid: (n: number | null) => void
@@ -68,6 +69,7 @@ function NumInput({
   step: number
   allowEmpty?: boolean
   label: string
+  placeholder?: string
   className?: string
 }) {
   const [text, setText] = useState(value === null ? '' : String(value))
@@ -79,7 +81,8 @@ function NumInput({
       min={min}
       max={max}
       step={step}
-      className={`w-20 ${className}`}
+      className={className}
+      placeholder={placeholder}
       value={text}
       onChange={(e) => {
         setText(e.target.value)
@@ -110,101 +113,130 @@ function SourceRow({
   const set = (patch: Partial<SourceDraft>) => onChange({ ...source, ...patch })
   const tracked = source.kind === 'track_practice' || source.kind === 'track_progress'
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      <Select
-        className="w-36"
-        aria-label="Source kind"
-        options={KIND_OPTIONS}
-        value={source.kind}
-        onChange={(e) => {
-          const kind = e.target.value as StatSourceKind
-          onChange({ ...newSource(kind, tracks), weight: source.weight, fallback: source.fallback })
-        }}
-      />
+    <div className="grid grid-cols-2 items-end gap-2 min-[900px]:grid-cols-[9rem_10rem_minmax(0,1fr)_5rem_auto_auto]">
+      <Lbl text="Kind">
+        <Select
+          aria-label="Source kind"
+          options={KIND_OPTIONS}
+          value={source.kind}
+          onChange={(e) => {
+            const kind = e.target.value as StatSourceKind
+            onChange({
+              ...newSource(kind, tracks),
+              weight: source.weight,
+              fallback: source.fallback,
+            })
+          }}
+        />
+      </Lbl>
       {source.kind === 'tutor_area' ? (
-        <>
+        <Lbl text="Area">
           <Select
-            className="w-24"
             aria-label="Tutor area"
             options={AREA_OPTIONS}
             value={source.ref ?? 'Prob'}
             onChange={(e) => set({ ref: e.target.value })}
           />
-          <Input
-            className="w-32"
-            aria-label="Topic prefix"
-            placeholder="topic prefix"
-            value={source.topic_prefix ?? ''}
-            onChange={(e) => set({ topic_prefix: e.target.value })}
-          />
-          <Input
-            className="w-32"
-            aria-label="Exclude prefix"
-            placeholder="exclude prefix"
-            value={source.exclude_prefix ?? ''}
-            onChange={(e) => set({ exclude_prefix: e.target.value })}
-          />
-        </>
+        </Lbl>
       ) : null}
       {tracked ? (
-        <Select
-          className="w-40"
-          aria-label="Track"
-          options={trackOptions}
-          placeholder="Track…"
-          value={source.ref ?? ''}
-          onChange={(e) => set({ ref: e.target.value || null })}
-        />
-      ) : null}
-      {source.kind === 'track_practice' ? (
-        <NumInput
-          label="Window (days)"
-          value={source.window_days}
-          min={1}
-          max={3650}
-          step={1}
-          allowEmpty
-          onValid={(n) => set({ window_days: n })}
-        />
-      ) : null}
-      {source.kind === 'self_rating' ? (
-        <>
-          <NumInput
-            label="Self rating (0–100)"
-            value={source.value}
-            min={0}
-            max={100}
-            step={1}
-            allowEmpty
-            onValid={(n) => set({ value: n })}
+        <Lbl text="Track">
+          <Select
+            aria-label="Track"
+            options={trackOptions}
+            placeholder="Track…"
+            value={source.ref ?? ''}
+            onChange={(e) => set({ ref: e.target.value || null })}
           />
-          <span className="text-xs text-muted">
-            {source.value_day ? `set ${source.value_day}` : 'no date yet'}
-          </span>
-        </>
+        </Lbl>
       ) : null}
-      <span className="ml-auto flex items-center gap-1.5">
+      {source.kind === 'self_rating' ? <div className="hidden min-[900px]:block" /> : null}
+      <div className="col-span-2 grid grid-cols-2 items-end gap-2 min-[900px]:col-span-1">
+        {source.kind === 'tutor_area' ? (
+          <>
+            <Lbl text="Topic prefix">
+              <Input
+                aria-label="Topic prefix"
+                placeholder="e.g. ML:"
+                value={source.topic_prefix ?? ''}
+                onChange={(e) => set({ topic_prefix: e.target.value })}
+              />
+            </Lbl>
+            <Lbl text="Exclude prefix">
+              <Input
+                aria-label="Exclude prefix"
+                placeholder="e.g. ML:"
+                value={source.exclude_prefix ?? ''}
+                onChange={(e) => set({ exclude_prefix: e.target.value })}
+              />
+            </Lbl>
+          </>
+        ) : null}
+        {source.kind === 'track_practice' ? (
+          <Lbl text="Window (days)">
+            <NumInput
+              label="Window (days)"
+              placeholder="90"
+              value={source.window_days}
+              min={1}
+              max={3650}
+              step={1}
+              allowEmpty
+              onValid={(n) => set({ window_days: n })}
+            />
+          </Lbl>
+        ) : null}
+        {source.kind === 'self_rating' ? (
+          <>
+            <Lbl text="Value (0–100)">
+              <NumInput
+                label="Self rating (0–100)"
+                placeholder="0–100"
+                value={source.value}
+                min={0}
+                max={100}
+                step={1}
+                allowEmpty
+                onValid={(n) => set({ value: n })}
+              />
+            </Lbl>
+            <span className="pb-2 text-xs text-muted">
+              {source.value_day ? `set ${source.value_day}` : 'no date yet'}
+            </span>
+          </>
+        ) : null}
+      </div>
+      <Lbl text="Weight">
         <NumInput
           label="Weight (0.1–10)"
+          placeholder="1.0"
           value={source.weight}
           min={0.1}
           max={10}
           step={0.1}
-          className="w-16"
           onValid={(n) => n !== null && set({ weight: n })}
         />
-        <label className="flex items-center gap-1 text-xs text-muted">
-          <input
-            type="checkbox"
-            checked={source.fallback}
-            onChange={(e) => set({ fallback: e.target.checked })}
-          />
-          fallback
-        </label>
-        <Button type="button" variant="danger" className="px-2 py-1" onClick={onRemove}>
-          ×
-        </Button>
-      </span>
+      </Lbl>
+      <label className="flex items-center gap-1 pb-2 text-xs text-muted">
+        <input
+          type="checkbox"
+          checked={source.fallback}
+          onChange={(e) => set({ fallback: e.target.checked })}
+        />
+        fallback
+      </label>
+      <Button type="button" variant="danger" className="px-2 py-1" onClick={onRemove}>
+        ×
+      </Button>
+    </div>
+  )
+}
+
+function Lbl({ text, children }: { text: string; children: ReactNode }) {
+  return (
+    <div>
+      <span className="mb-1 block text-xs font-medium text-muted">{text}</span>
+      {children}
     </div>
   )
 }
@@ -295,7 +327,7 @@ function AttributeRow({
       onKeyDown={onKeyDown}
       className={`space-y-1.5 rounded-md border border-border p-2.5 ${active ? '' : 'opacity-70'}`}
     >
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className="flex flex-wrap items-center gap-1.5 min-[900px]:flex-nowrap">
         <Button
           type="button"
           className="px-2 py-1"
@@ -315,13 +347,13 @@ function AttributeRow({
           ↓
         </Button>
         <Input
-          className="w-52"
+          className="min-w-0 flex-1"
           aria-label="Attribute name"
           value={name}
           maxLength={80}
           onChange={(e) => setName(e.target.value)}
         />
-        <code className="text-xs text-muted">{attr.key}</code>
+        <code className="font-mono text-xs text-muted">{attr.key}</code>
         <label className="flex items-center gap-1 text-xs text-muted">
           <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} />
           active
