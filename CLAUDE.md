@@ -10,7 +10,7 @@ Approved plan: `~/.claude/plans/peaceful-crafting-clover.md`.
 | M0 skeleton & contracts | **done** | app boots, empty Today, `make check` green, seed loader |
 | M1 daily-use MVP | **done** | 7 backend modules, 9 frontend features, reviewer findings fixed, `make check` green |
 | M2 learning engine | **done** | SRS, projects, applications, brain gym, rule-based draft generator; reviewer findings fixed; migration `6a64642dae9e` |
-| M3 self-knowledge | — | profile analytics, weekly review, export |
+| M3 self-knowledge | **stats radar done** (2026-11-15) | Profile → Stats radar + immutable snapshots shipped first (migration `b603b06f5df7`); focus analytics, weekly review, export still open |
 | M4 agents | — | planner/review/profiler/curriculum agents, Anthropic backend |
 
 ## Commands
@@ -50,7 +50,7 @@ frontend/src/
   lib/           api.ts (typed fetch), hotkeys.ts (registry + useHotkey), time.ts
   components/ui/ Button, Card, Kbd
   features/<module>/   one folder per backend module (+ today, settings)
-seed/            tracks.yaml habits.yaml prefs.yaml tutor.yaml
+seed/            tracks.yaml habits.yaml prefs.yaml tutor.yaml stats.yaml
 docs/            TUTOR_INTEGRATION.md (report for the tutor, MCP config, tool list), import_session.example.json
 scripts/         dev.sh · focusos.command · check_module_boundaries.py
 data/            (gitignored) focusos.db, backups/, server.log
@@ -67,12 +67,13 @@ data/            (gitignored) focusos.db, backups/, server.log
 | applications | job pipeline | ✓ M2 | ApplicationUpdated | — |
 | planner | day plan, blocks, start/skip/smallest-action, MVD, stats; draft generator in M2 | ✓ M1, generate ✓ M2 | PlanCreated, BlockStarted/Completed/Skipped | SessionCompleted |
 | review | morning plan, shutdown (+backup); weekly review in M3 | ✓ M1 (weekly M3) | MorningPlanDone, DayShutdown, WeeklyReviewCompleted (M3) | — |
-| profile | analytics, best hours, operating manual | M3 (best_hours default since M0) | — | Session/Question/Habit/Block/DayShutdown |
+| profile | **stats radar**: configurable attributes + weighted sources, 0–100 scoring with confidence/basis, immutable snapshots + history; best hours; focus analytics + operating manual in M3 | stats ✓ 2026-11, rest M3 | — | DayShutdown, TutorSessionEnded (M3: Session/Question/Habit/Block) |
 | agents | providers none/ollama (anthropic M4), CoachAgent, proposals, run log, worker thread | ✓ M1 (4 agents M4) | ProposalDecided | BlockSkipped, DayShutdown |
-| tutor | Claude-tutor sessions, attempts (hint rung, error tags), editable topics, mastery, habit notes, review rule; mirrors attempts into practice | ✓ M2.5 | — (practice publishes QuestionLogged for mirrors) | practice (`log_question`) |
+| tutor | Claude-tutor sessions, attempts (hint rung, error tags), editable topics, mastery, habit notes, review rule; mirrors attempts into practice | ✓ M2.5 | TutorSessionEnded (practice publishes QuestionLogged for mirrors) | practice (`log_question`) |
 
 Frontend features (`src/features/`): today (composition), focus, habits, practice, tracks, planner, review,
-settings, agents — M1; applications, braingym — M2 (practice review dialog and tracks projects section too). Each exports its page plus the pieces Today embeds via `index.ts`.
+settings, agents — M1; applications, braingym — M2 (practice review dialog and tracks projects section too);
+profile (Stats radar, Settings → Stats attributes editor) — 2026-11. Each exports its page plus the pieces Today embeds via `index.ts`.
 
 ### Keyboard map (M1 + M2)
 Global: `s` start next block · `k` skip next block · `d` log distraction · `q` quick-log question ·
@@ -90,6 +91,7 @@ Applications (M2): `n` new · `↑/↓` select · `e`/Enter edit (Enter only whe
 `]`/`[` stage · `x` delete (`y` confirms).
 Brain gym (M2): `space` hold-to-time · `2` +2 · `x` DNF · `n` scramble · `backspace` delete last · `a` algorithm ·
 `c` chess log. Agents: `a/r` accept/reject.
+Profile (stats radar): `n` save a snapshot (Enter saves) · Enter/Space on a table row shows that attribute's history.
 
 ### Module boundaries (enforced by `scripts/check_module_boundaries.py`, part of `make check`)
 - A module imports only `backend.core.*` and other modules' `service` / `schemas`. Never `models`, `router`.
@@ -222,3 +224,18 @@ another module; they list such needs under "Needs from integration".
   `POST /tutor/sessions/current/end`; "no tutor session is open" → 409 for writes, 404 for the GET).
   `backend/tests/test_mcp_server.py` drives the tools through the SDK call path with `_http` swapped for a TestClient.
   Claude Desktop keeps the MCP server process alive, so restart it after changing `backend/mcp_server.py`.
+- 2026-11-15 **Stats radar (profile, first slice of M3).** Attributes are rows, not code: `stat_attributes` +
+  `stat_attribute_sources` (kinds `tutor_area` with topic prefix/exclude filters, `track_practice`, `track_progress`,
+  `self_rating`; weight; `fallback` = used only when nothing else has data). Scoring is pure (`profile/scoring.py`):
+  tutor mastery = mean level/4 over *seen* topics, practice = solved/attempts over 90 days (hint ≠ solved),
+  progress = mean `progress_pct`; attribute = weighted mean of sources with data, confidence = weighted mean of
+  min(1, n/40 attempts) / min(1, n/5 items) / 0.3 for self-ratings; **no data is `null`, never 0**. Snapshots
+  (`stat_snapshots` + `stat_snapshot_values` carrying the attribute *name*) are immutable history — no edit/delete
+  endpoints, `rebuild()` must never touch them. Triggers: manual (unlimited), `weekly` at the first `DayShutdown`
+  of an ISO week, `tutor_session` on the new `TutorSessionEnded` event with ≥ 1 attempt (pref
+  `stats_snapshot_on_tutor_session`, seeded true); at most one automatic snapshot per day. 3–10 active attributes.
+  `seed/stats.yaml` is applied only when the table is empty so Settings edits survive re-seeding. New seeded tracks
+  `wifi_scanner` (tier 2, target 0) and `ml_pipelines` (Tony's live row). `MasteryOut.attempts` added for the tutor.
+  MCP tools `get_stats` / `save_stats_snapshot` / `get_stats_history`. Chart colours were validated with the
+  dataviz palette checker per theme: dark current `#5b8def` / compared `#c4860a`, light `#2f5fd0` / `#b45309`
+  (the accent token itself fails the dark lightness band). Migration `b603b06f5df7`.

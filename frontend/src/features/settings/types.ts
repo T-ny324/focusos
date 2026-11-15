@@ -33,6 +33,8 @@ export interface Prefs {
   applications_per_day: number
   week_start: string
   theme: Theme
+  /** Take a stats-radar snapshot when a tutor session ends (profile module). */
+  stats_snapshot_on_tutor_session: boolean
 }
 
 export interface PrefOut<T = unknown> {

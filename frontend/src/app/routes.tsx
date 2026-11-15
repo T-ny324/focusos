@@ -6,11 +6,11 @@ import { FocusPage } from '@/features/focus'
 import { HabitsPage } from '@/features/habits'
 import { PlannerPage } from '@/features/planner'
 import { PracticePage } from '@/features/practice'
+import { ProfilePage } from '@/features/profile'
 import { ReviewPage } from '@/features/review'
 import { SettingsPage } from '@/features/settings'
 import { TodayPage } from '@/features/today'
 import { TracksPage } from '@/features/tracks'
-import { ComingSoon } from './ComingSoon'
 import { Layout } from './Layout'
 
 export const router = createBrowserRouter([
@@ -29,7 +29,7 @@ export const router = createBrowserRouter([
       { path: 'agents', element: <AgentsPage /> },
       { path: 'applications', element: <ApplicationsPage /> },
       { path: 'braingym', element: <BraingymPage /> },
-      { path: 'profile', element: <ComingSoon name="Profile" milestone="M3" /> },
+      { path: 'profile', element: <ProfilePage /> },
     ],
   },
 ])

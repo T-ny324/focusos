@@ -9,6 +9,7 @@ import {
   type SegmentOption,
   type SelectOption,
 } from '@/components/ui'
+import { StatsAttributesEditor } from '@/features/profile'
 import { formatMinutes } from '@/lib/time'
 import { useHealth, useModules, usePrefs, useSetPref, type PrefChange } from './api'
 import { WEEKDAY_LABELS, WEEKDAYS, hoursToMinutes, minutesToHours, weeklyTotal } from './capacity'
@@ -109,6 +110,7 @@ function PrefCards({ p, save }: CardProps) {
       <PresetsCard p={p} save={save} />
       <TierWeightsCard p={p} save={save} />
       <MvdCard p={p} save={save} />
+      <StatsCard p={p} save={save} />
       <AppearanceCard p={p} save={save} />
     </>
   )
@@ -350,6 +352,32 @@ function MvdCard({ p, save }: CardProps) {
       <p className="mt-2 text-xs text-muted">
         The fallback plan for bad days (BRIEF §3.6): hitting it keeps the streak alive.
       </p>
+    </Card>
+  )
+}
+
+function StatsCard({ p, save }: CardProps) {
+  return (
+    <Card title="Stats attributes">
+      <p className="mb-3 text-xs text-muted">
+        Each attribute is a weighted mean of its sources; an attribute with no data shows as 'no
+        data', never 0. Between 3 and 10 must be active.
+      </p>
+      <Labelled label="Automatic snapshots">
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={p.stats_snapshot_on_tutor_session}
+            onChange={(e) =>
+              save({ key: 'stats_snapshot_on_tutor_session', value: e.target.checked })
+            }
+          />
+          Snapshot the stats radar when a tutor session ends
+        </label>
+      </Labelled>
+      <div className="mt-4">
+        <StatsAttributesEditor />
+      </div>
     </Card>
   )
 }
