@@ -570,10 +570,12 @@ class PlanBlock(BaseModel):
     track_key: str | None = Field(
         default=None,
         description="FocusOS track key (probability, leetcode, ml_pipelines, wifi_scanner, "
-        "fpga, dsp_projects, applications, …). Work blocks (study/review/project/admin) need "
-        "one: omitted, it is derived from `area` (Prob/Stats → probability, Fin → brainteasers, "
-        "Code → leetcode, Code with an ml-* topic → ml_pipelines; admin → applications), so a "
-        "project block or a work block without an area must name it explicitly",
+        "dsp_projects, fpga, projects, applications, …). Omitted, it is derived kind first: "
+        "project → `projects` (name wifi_scanner / dsp_projects / fpga here to file the time on "
+        "that project instead); admin → no track (Buffer, Log & wrap are not study time); "
+        "study/review from `area` (Prob/Stats → probability, Fin → brainteasers, Code → "
+        "leetcode, Code with an ml-* topic → ml_pipelines), else from the first topic's area. "
+        "A study/review block with neither area, topics nor track_key is rejected",
     )
 
 
@@ -708,13 +710,18 @@ def set_day_plan(
     moved (a new block overlapping an in-progress or finished block is an error listing the
     conflicts). Read get_day_plan first and pass its `revision` as `expected_revision` so you
     never overwrite a plan another chat or Tony changed meanwhile. Each block: start, end
-    (HH:MM), title, kind, optional notes/optional/priority/topic_slugs/attempt_ids/mode; work
-    blocks (study/review/admin/project) need `area` or an explicit `track_key` (see PlanBlock).
-    Rejected as a whole on: bad times, end <= start, overlapping blocks, unknown topic slug or
-    attempt id, a work block whose track cannot be derived, a date more than 60 days in the
-    past. Accepted with `warnings` when a block lies outside work_window_start–hard_stop or an
-    attempt is in two blocks. `summary`/`deferred_notes`: omitted = keep, "" = clear.
-    Returns the full plan as get_day_plan does."""
+    (HH:MM), title, kind, optional notes/optional/priority/topic_slugs/attempt_ids/mode. Tracks
+    (see PlanBlock): study/review blocks need `area`, topics or an explicit `track_key`; project
+    blocks go on the `projects` track unless `track_key` names one; admin blocks get no track.
+    Topics: a slug that exists in no area is rejected as unknown; a slug from another area than
+    the block's is rejected naming both areas (a Prob topic on a Code study block) — except on
+    `review` blocks, which may mix areas (an evening recall across Prob/Fin/Code; the track then
+    follows `area`, else the first topic's area). Rejected as a whole on: bad times, end <=
+    start, overlapping blocks, unknown topic slug or attempt id, a topic from another area on a
+    non-review block, a study/review block whose track cannot be derived, a date more than 60
+    days in the past. Accepted with `warnings` when a block lies outside
+    work_window_start–hard_stop or an attempt is in two blocks. `summary`/`deferred_notes`:
+    omitted = keep, "" = clear. Returns the full plan as get_day_plan does."""
     day = _day(date, "date")
     if not blocks:
         raise FocusOSError("blocks must not be empty (use update_block / move_block to edit)")
@@ -781,7 +788,9 @@ def update_block(
     progress use start_session(block_id=…), not this. Times are validated like set_day_plan
     (no overlap with the day's other live blocks). `attempt_ids` / `topic_slugs` replace the
     block's links (e.g. to schedule an unscheduled due item: pass the existing ids plus the new
-    one)."""
+    one); topics follow set_day_plan's area rule (they must be in the block's area, except on
+    review blocks, which may mix areas). Returns the block exactly as get_day_plan lists it,
+    re-read after the update (topics with mastery, items, tutor sessions, window flags)."""
     body: dict[str, Any] = {}
     if status is not None:
         body["status"] = status

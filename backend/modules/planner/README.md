@@ -215,20 +215,36 @@ existing tables; `plans` and `plan_blocks` are the spec's `day_plans` / `plan_bl
   `TutorService.sessions_for_blocks`.
 
 ### Track rule
-Work-kind blocks need a `track_key`. When omitted it is derived: `admin` → `applications`; else by
-`area`: Prob/Stats → `probability`, Fin → `brainteasers`, Code → `leetcode`, but Code with any topic
-slug starting `ml-` → `ml_pipelines`. A derived track must exist and be active, otherwise
-`ValueError` (422) naming the active track keys ("track_key is required for <kind> blocks; active
-tracks: …"). Non-work kinds must have no track (a given one is dropped with a warning). Unknown
-`track_key` → `TrackNotFoundError` (404) as before.
+Work-kind blocks get a `track_key` **kind first** (`_default_track`): `project` → `projects` (the
+catch-all project track from `seed/tracks.yaml`; name `wifi_scanner`, `dsp_projects`, `fpga`, …
+explicitly to file the time on that project); `admin` → **no track** ("Buffer", "Log & wrap" are not
+study time; pass `applications` explicitly for an applications block, as the draft generator does);
+`focus` / `review` / `habit` by `area`: Prob/Stats → `probability`, Fin → `brainteasers`, Code →
+`leetcode`, but Code with a Code topic slug starting `ml-` → `ml_pipelines`; a block without `area`
+takes its first linked topic's area. An explicit `track_key` always wins. A derived track must exist
+and be active, otherwise `ValueError` (422) naming the active track keys ("track_key is required for
+<kind> blocks; active tracks: …"); an admin block without one is simply trackless (it cannot start a
+focus session but can be done, skipped or moved; `next_block` skips it). Non-work kinds must have no
+track (a given one is dropped with a warning). Unknown `track_key` → `TrackNotFoundError` (404) as
+before. Migration `3c7d1e5a9b42` re-filed the chat-written project/admin blocks the old area rule had
+put on `leetcode`/`applications`.
+
+### Topic area rule
+Topic slugs are looked up across all areas (`TutorService.resolve_topic_slug` without an area; a
+bare slug that exists in several areas is disambiguated by the block's `area`). Problems are listed
+separately in one `ValueError` (422): a slug that exists nowhere → "unknown topic slug(s): a, b"; a
+slug from another area than the block's → "topic(s) a, b (area Prob) don't match block area Code"
+(one message per foreign area; a block without `area` is measured against its first topic's area).
+**`review` blocks may mix areas** (`MIXED_AREA_KINDS`): an evening recall block legitimately spans
+Prob, Fin and Code; its track follows the block's `area`, else its first topic's area.
 
 ### Endpoints (additions, prefix `/api/planner`)
 | Method | Path | Notes |
 |---|---|---|
 | GET | `/day?day_key=` | `DayPlanView`; defaults to today; **never 404**: `exists=false` with the due items in `coverage.unscheduled` when there is no plan |
 | PUT | `/day` | `DayPlanSet` → `DayPlanView` (200; `warnings` filled). 409 overlap with kept blocks / stale `expected_revision` (see below); 422 validation; 404 unknown track |
-| GET | `/blocks/{id}` | `BlockOut`; 404 |
-| PATCH | `/blocks/{id}` | `BlockUpdate` → `BlockOut`; 409 overlap or illegal status change; 422 bad times |
+| GET | `/blocks/{id}` | `DayBlockOut` (the block as `/day` lists it); 404 |
+| PATCH | `/blocks/{id}` | `BlockUpdate` → `DayBlockOut`, re-read after the commit through the `/day` serializer so the two can never disagree; 409 overlap or illegal status change; 422 bad times / topic area |
 | POST | `/blocks/{id}/move` | `BlockMove` → `MoveResult`; 409 block not movable / no free slot; 422 same day or bad times |
 | POST | `/day/carry-over` | `CarryOverRequest` → `CarryOverResult`; 404 no source plan; 422 same day |
 | GET | `/day/export?day_key=` | `list[CalendarEvent]` (the calendar-sync seam; `[]` without a plan) |
@@ -276,6 +292,9 @@ HH:MM–HH:MM title (status)'>"}`. Other 409s keep a plain string detail.
   `BlockSkipped`; `done`/`partial` fill `actual_end` if empty (and `actual_start` if empty) and
   publish `BlockCompleted` (`actual_minutes` left as is, 0 → planned minutes is **not** assumed);
   `planned` clears `actual_*`, `status_note`, skip fields. Plan status refreshed, `revision += 1`.
+  `topic_slugs` follow the topic area rule for the block's kind. The response is `DayBlockOut`: the
+  block re-read through `day_view` after the commit (topics with mastery, items, tutor sessions,
+  window flags), never the in-memory row — `get_block` does the same.
 - **move_block (`POST /blocks/{id}/move`)**: `planned` and `partial` blocks only (409 otherwise;
   non-work kinds → 409 "breaks and meals are not carried over"). Creates a copy on `to_day_key`
   (action, kind, track, area, mode, notes, optional, priority, preset, place, topics, items; no

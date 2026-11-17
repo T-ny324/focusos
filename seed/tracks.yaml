@@ -86,6 +86,14 @@ tracks:
       weekly_target_minutes: 180
       default_preset: deepwork
       color: "#14b8a6"
+    - key: projects
+      name: Projects (general)
+      tier: 2
+      weight: 0.5
+      weekly_target_minutes: 0 # catch-all: day-plan `project` blocks land here unless they name a track; 0 keeps it out of the draft planner
+      default_preset: deepwork
+      color: "#2dd4bf"
+      description: Project blocks from day plans that name no specific project track (wifi_scanner, dsp_projects, fpga, …)
     # ---- Tier 3: brain gym ----
     - key: cube
       name: Rubik's cube

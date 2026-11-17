@@ -314,3 +314,63 @@ def test_tool_count_and_docstrings() -> None:
     assert "set_day_plan" in (tools_["end_session"].description or "")
     props = tools_["set_day_plan"].input_schema["properties"]
     assert props["blocks"]["items"]["$ref"].endswith("PlanBlock")
+
+
+def test_update_block_response_matches_get_day_plan(tools: TestClient) -> None:
+    """Bug: update_block saved the links but answered with `topics: []`, `items: []`."""
+    plan = call(
+        "set_day_plan",
+        date=FAR,
+        blocks=[_block("19:30", "20:00", "ML evening recall", kind="review", area="Code")],
+    )
+    block_id = plan["blocks"][0]["block_id"]
+    call("start_session", mode="drill_prob", goal="g")
+    attempt = call("log_attempt", **{**ATTEMPT, "result": "wrong"})["attempt_id"]
+    call("end_session", gains="g", habits_observed="h", next_session_plan=[])
+    out = call(
+        "update_block",
+        block_id=block_id,
+        attempt_ids=[attempt],
+        topic_slugs=["ml-training-loop", "bayes"],
+    )
+    assert [t["slug"] for t in out["topics"]] == ["ml-training-loop", "bayes"]
+    assert [i["attempt_id"] for i in out["items"]] == [attempt]
+    listed = next(b for b in call("get_day_plan", date=FAR)["blocks"] if b["block_id"] == block_id)
+    assert out == listed
+
+
+def test_set_day_plan_topic_area_messages_and_kind_first_tracks(tools: TestClient) -> None:
+    with pytest.raises(
+        ToolError, match=r"topic\(s\) bayes \(area Prob\) don't match block area Code"
+    ):
+        call(
+            "set_day_plan",
+            date=FAR,
+            blocks=[_block("09:00", "10:00", "X", area="Code", topic_slugs=["bayes"])],
+        )
+    with pytest.raises(ToolError, match=r"unknown topic slug\(s\): nope"):
+        call(
+            "set_day_plan",
+            date=FAR,
+            blocks=[_block("09:00", "10:00", "X", area="Code", topic_slugs=["nope"])],
+        )
+    plan = call(
+        "set_day_plan",
+        date=FAR,
+        blocks=[
+            _block("09:00", "10:00", "Recall", kind="review", area="Code",
+                   topic_slugs=["bayes", "ml-training-loop"]),
+            _block("10:00", "11:00", "WiFi DSP project", kind="project", area="Code"),
+            _block("11:00", "11:30", "Buffer", kind="admin", area="Code"),
+            _block("11:30", "12:00", "Log & wrap", kind="admin"),
+            _block("12:00", "12:30", "Named", kind="project", track_key="wifi_scanner"),
+        ],
+    )  # fmt: skip
+    assert [(b["kind"], b["track_key"]) for b in plan["blocks"]] == [
+        ("review", "ml_pipelines"),  # mixed areas allowed on review; track from the block's area
+        ("project", "projects"),
+        ("admin", None),
+        ("admin", None),
+        ("project", "wifi_scanner"),
+    ]
+    assert [t["area"] for t in plan["blocks"][0]["topics"]] == ["Prob", "Code"]

@@ -90,7 +90,7 @@ from backend.modules.sessions.service import (
     SessionStateError,
 )
 from backend.modules.tracks.service import TrackNotFoundError, TracksService
-from backend.modules.tutor.schemas import TutorArea, TutorSessionMode
+from backend.modules.tutor.schemas import TopicOut, TutorArea, TutorSessionMode
 from backend.modules.tutor.service import TopicNotFoundError, TutorService
 
 logger = logging.getLogger(__name__)
@@ -123,6 +123,11 @@ TRACK_BY_AREA: dict[TutorArea, str] = {
 }
 ML_TRACK = "ml_pipelines"
 ML_SLUG_PREFIX = "ml-"
+PROJECTS_TRACK = "projects"
+"""Catch-all track for `project` blocks that name no specific project track."""
+AREA_DERIVED_TRACKS: frozenset[str] = frozenset({*TRACK_BY_AREA.values(), ML_TRACK})
+MIXED_AREA_KINDS: frozenset[BlockKind] = frozenset({BlockKind.REVIEW})
+"""Kinds whose topics may span several areas: an evening recall block mixes Prob, Fin and Code."""
 DEADLINE_HORIZON_DAYS = 7
 DROPPABLE_STATUSES: frozenset[BlockStatus] = frozenset({BlockStatus.PLANNED})
 """Only untouched blocks may be dropped by the editor: a skip is evidence and stays on record."""
@@ -467,30 +472,42 @@ class PlannerService:
     def _active_track_keys(self) -> list[str]:
         return [t.key for t in TracksService(self.session).list_tracks()]
 
-    def _default_track(self, kind: BlockKind, area: str | None, slugs: list[str]) -> str | None:
-        """The track rule: admin → applications; else by area (Prob/Stats → probability, Fin →
-        brainteasers, Code → leetcode, or ml_pipelines for an `ml-` topic). Only an active track
-        qualifies; None when nothing can be derived."""
+    def _default_track(
+        self, kind: BlockKind, area: str | None, pairs: list[tuple[str, str]]
+    ) -> str | None:
+        """The track rule, kind first: `project` → `projects`; `admin` → no track; study, review
+        and habit blocks by area (Prob/Stats → probability, Fin → brainteasers, Code → leetcode, or
+        ml_pipelines for a Code `ml-` topic), where a missing `area` is taken from the first linked
+        topic. Only an active track qualifies; None when nothing can be derived."""
+        if kind == BlockKind.ADMIN:
+            return None
         active = set(self._active_track_keys())
         candidates: list[str] = []
-        if kind == BlockKind.ADMIN:
-            candidates.append("applications")
-        elif area is not None:
-            if area == TutorArea.CODE.value and any(s.startswith(ML_SLUG_PREFIX) for s in slugs):
-                candidates.append(ML_TRACK)
-            by_area = TRACK_BY_AREA.get(TutorArea(area))
-            if by_area is not None:
-                candidates.append(by_area)
+        if kind == BlockKind.PROJECT:
+            candidates.append(PROJECTS_TRACK)
+        else:
+            if area is None and pairs:
+                area = pairs[0][0]
+            if area is not None:
+                code = TutorArea.CODE.value
+                if area == code and any(
+                    a == code and s.startswith(ML_SLUG_PREFIX) for a, s in pairs
+                ):
+                    candidates.append(ML_TRACK)
+                by_area = TRACK_BY_AREA.get(TutorArea(area))
+                if by_area is not None:
+                    candidates.append(by_area)
         return next((c for c in candidates if c in active), None)
 
     def _resolve_track(
         self,
         item: schemas.BlockIn,
         existing: PlanBlock | None,
-        slugs: list[str],
+        pairs: list[tuple[str, str]],
         warnings: list[str] | None,
     ) -> str | None:
-        """The block's track: given (must exist), derived, or None for non-work kinds."""
+        """The block's track: given (must exist), derived by the track rule, or None for non-work
+        kinds and for admin blocks that were given none."""
         if item.kind not in WORK_BLOCK_KINDS:
             if item.track_key is not None and warnings is not None:
                 warnings.append(
@@ -505,24 +522,54 @@ class PlannerService:
             area: str | None = item.area.value
         else:
             area = existing.area if existing is not None else None
-        derived = self._default_track(item.kind, area, slugs)
+        derived = self._default_track(item.kind, area, pairs)
         if derived is None and existing is not None and existing.kind == item.kind:
             derived = existing.track_key
-        if derived is None:
+        if derived is None and item.kind != BlockKind.ADMIN:
             raise ValueError(
                 f"track_key is required for {item.kind.value} blocks; "
                 f"active tracks: {', '.join(self._active_track_keys())}"
             )
         return derived
 
+    @staticmethod
+    def _lookup_topic(
+        tutor: TutorService,
+        ref: str,
+        area: TutorArea | None,
+        bad: list[str],
+        other: list[str],
+    ) -> TopicOut | None:
+        """One topic reference looked up across all areas, so a slug that exists in another area
+        is found (and reported as a mismatch) rather than called unknown. A bare slug that exists
+        in several areas is disambiguated by the block's area."""
+        try:
+            return tutor.resolve_topic_slug(ref)
+        except TopicNotFoundError:
+            bad.append(ref)
+            return None
+        except ValueError as ambiguous:
+            if area is not None:
+                try:
+                    return tutor.resolve_topic_slug(ref, area)
+                except (TopicNotFoundError, ValueError):
+                    pass
+            other.append(str(ambiguous))
+            return None
+
     def _resolve_links(
         self, items: list[schemas.BlockIn], existing: list[PlanBlock | None]
     ) -> list[tuple[list[tuple[str, str]] | None, list[int] | None]]:
         """Topic slugs → (area, slug) and attempt ids, validated against the tutor module.
-        `None` stays `None` (keep the block's links). Unknown ones → ValueError listing them."""
+        `None` stays `None` (keep the block's links). Problems raise one ValueError listing them,
+        each case separately: a slug that exists nowhere ("unknown topic slug(s): …"); a slug that
+        exists in another area than the block's ("topic(s) … (area Prob) don't match block area
+        Code") — allowed for `MIXED_AREA_KINDS` (review); a bare slug that exists in several areas;
+        an unknown attempt id."""
         tutor = TutorService(self.session)
         bad_topics: list[str] = []
         other: list[str] = []
+        mismatches: list[str] = []
         resolved: list[list[tuple[str, str]] | None] = []
         for item, row in zip(items, existing, strict=True):
             if item.topic_slugs is None:
@@ -533,23 +580,33 @@ class PlannerService:
                 area = TutorArea(row.area)
             pairs: list[tuple[str, str]] = []
             for ref in item.topic_slugs:
-                try:
-                    topic = tutor.resolve_topic_slug(ref, area)
-                except TopicNotFoundError:
-                    bad_topics.append(ref)
-                except ValueError as exc:
-                    other.append(str(exc))
-                else:
-                    pair = (topic.area.value, topic.slug)
-                    if pair not in pairs:
-                        pairs.append(pair)
+                topic = self._lookup_topic(tutor, ref, area, bad_topics, other)
+                if topic is not None and (topic.area.value, topic.slug) not in pairs:
+                    pairs.append((topic.area.value, topic.slug))
             resolved.append(pairs)
+            if item.kind in MIXED_AREA_KINDS or not pairs:
+                continue
+            home = area.value if area is not None else pairs[0][0]
+            where = (
+                f"block area {home}"
+                if area is not None
+                else f"block area {home} (taken from its first topic, as the block has none)"
+            )
+            foreign: dict[str, list[str]] = {}
+            for topic_area, slug in pairs:
+                if topic_area != home:
+                    foreign.setdefault(topic_area, []).append(slug)
+            mismatches.extend(
+                f"topic(s) {', '.join(slugs)} (area {topic_area}) don't match {where}"
+                for topic_area, slugs in foreign.items()
+            )
         wanted = sorted({a for item in items for a in item.attempt_ids or []})
         found = {a.id for a in tutor.attempts_by_ids(wanted)}
         missing = [a for a in wanted if a not in found]
         problems = list(other)
         if bad_topics:
             problems.append(f"unknown topic slug(s): {', '.join(dict.fromkeys(bad_topics))}")
+        problems.extend(mismatches)
         if missing:
             problems.append(f"unknown attempt id(s): {', '.join(str(a) for a in missing)}")
         if problems:
@@ -626,14 +683,14 @@ class PlannerService:
             row.mode = item.mode.value if item.mode else None
 
     @staticmethod
-    def _slugs_for(
-        item: schemas.BlockIn,
-        links: tuple[list[tuple[str, str]] | None, list[int] | None],
-        row: PlanBlock | None,
-    ) -> list[str]:
+    def _pairs_for(
+        links: tuple[list[tuple[str, str]] | None, list[int] | None], row: PlanBlock | None
+    ) -> list[tuple[str, str]]:
+        """The (area, slug) topic pairs the block will have: the ones being set, else the ones it
+        keeps."""
         if links[0] is not None:
-            return [slug for _, slug in links[0]]
-        return [t.topic_slug for t in row.topics] if row is not None else []
+            return list(links[0])
+        return [(t.area, t.topic_slug) for t in row.topics] if row is not None else []
 
     def save_plan(self, data: schemas.PlanSave) -> schemas.PlanOut:
         """Upsert the day's plan. Blocks are re-ordered by start_time. Publishes PlanCreated."""
@@ -662,7 +719,7 @@ class PlannerService:
         rows = [existing.get(item.id) if item.id is not None else None for item in data.blocks]
         links = self._resolve_links(data.blocks, rows)
         tracks = [
-            self._resolve_track(item, row, self._slugs_for(item, link, row), None)
+            self._resolve_track(item, row, self._pairs_for(link, row), None)
             for item, row, link in zip(data.blocks, rows, links, strict=True)
         ]
 
@@ -1073,7 +1130,7 @@ class PlannerService:
             )
 
         tracks = [
-            self._resolve_track(item, None, self._slugs_for(item, link, None), warnings)
+            self._resolve_track(item, None, self._pairs_for(link, None), warnings)
             for item, link in zip(data.blocks, links, strict=True)
         ]
         for item, kind_track in zip(data.blocks, tracks, strict=True):
@@ -1339,14 +1396,21 @@ class PlannerService:
             totals=totals,
         )
 
-    def get_block(self, block_id: int) -> schemas.BlockOut:
-        block = self._block(block_id)
-        if block.status == BlockStatus.ACTIVE:
-            self._reconcile(block.plan)
-        return _to_out(block)
+    def _block_view(self, block_id: int, day: DayKey) -> schemas.DayBlockOut:
+        """One block as `day_view` serialises it, read fresh after a commit, so a block response
+        can never disagree with the day plan (links resolved, window flags, tutor sessions)."""
+        for out in self.day_view(day).blocks:
+            if out.id == block_id:
+                return out
+        raise BlockNotFoundError(f"block {block_id} not found")
 
-    def update_block(self, block_id: int, data: schemas.BlockUpdate) -> schemas.BlockOut:
-        """Edit one block in place; only the fields sent change (README "update_block")."""
+    def get_block(self, block_id: int) -> schemas.DayBlockOut:
+        block = self._block(block_id)
+        return self._block_view(block_id, block.plan.day_key)
+
+    def update_block(self, block_id: int, data: schemas.BlockUpdate) -> schemas.DayBlockOut:
+        """Edit one block in place; only the fields sent change (README "update_block"). Returns
+        the block re-read through the day-view serializer."""
         block = self._block(block_id)
         plan = block.plan
         if block.status == BlockStatus.ACTIVE:
@@ -1403,6 +1467,7 @@ class PlannerService:
             start_time=start,
             end_time=end,
             action=block.action,
+            kind=block.kind,
             area=TutorArea(area) if area else None,
             topic_slugs=data.topic_slugs,
             attempt_ids=data.attempt_ids,
@@ -1472,10 +1537,11 @@ class PlannerService:
         _renumber(sorted(plan.blocks, key=_logical_order_key))
         _refresh_plan_status(plan)
         _touch(plan, now)
+        day = plan.day_key
         self.session.commit()
         for event in events:
             bus.publish(event)
-        return _to_out(block)
+        return self._block_view(block_id, day)
 
     def _find_slot(
         self, block: PlanBlock, target: Plan | None, source: Plan, to_day: DayKey, length: int

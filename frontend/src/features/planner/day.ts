@@ -248,9 +248,10 @@ export function canSkip(b: ActionBlock): boolean {
   return b.status === 'planned'
 }
 
-/** Planned work blocks, and partial ones whose remainder has not been carried over yet. */
+/** Planned work blocks (no track needed: admin blocks have none), and partial ones whose
+ * remainder has not been carried over yet. */
 export function canMove(b: ActionBlock): boolean {
-  const work = b.track_key !== null && isWorkKind(b.kind)
+  const work = isWorkKind(b.kind)
   return (
     work && (b.status === 'planned' || (b.status === 'partial' && b.moved_to_block_id === null))
   )

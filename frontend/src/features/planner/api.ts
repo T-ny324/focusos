@@ -6,6 +6,7 @@ import { api, ApiError, qs } from '@/lib/api'
 import type {
   BlockMove,
   BlockOut,
+  DayBlockOut,
   BlockUpdate,
   CarryOverRequest,
   CarryOverResult,
@@ -173,7 +174,7 @@ export function useGenerateDraft() {
 export function useUpdateBlock() {
   return usePlannerMutation(
     ({ id, body }: { id: number; body: BlockUpdate }) =>
-      api.patch<BlockOut>(`/planner/blocks/${id}`, body),
+      api.patch<DayBlockOut>(`/planner/blocks/${id}`, body),
     'Could not update the block',
   )
 }

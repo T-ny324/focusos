@@ -191,10 +191,13 @@ describe('validateRows / isDirty', () => {
     expect(validateRows([ok, { ...ok, action: ' ' }])).toMatch(/Row 2/)
     expect(validateRows([{ ...ok, end: '09:00' }])).toMatch(/end must be after/)
   })
-  it('requires a track only for work kinds', () => {
+  it('requires a track only for study, review and habit rows', () => {
     const ok = rowFromBlock(block())
     expect(validateRows([{ ...ok, track_key: '' }])).toMatch(/choose a track/)
-    expect(validateRows([{ ...ok, track_key: '', kind: 'project' }])).toMatch(/choose a track/)
+    expect(validateRows([{ ...ok, track_key: '', kind: 'review' }])).toMatch(/choose a track/)
+    // the backend files project rows on `projects` and admin rows on no track
+    expect(validateRows([{ ...ok, track_key: '', kind: 'project' }])).toBeNull()
+    expect(validateRows([{ ...ok, track_key: '', kind: 'admin' }])).toBeNull()
     expect(validateRows([{ ...ok, track_key: '', kind: 'meal' }])).toBeNull()
   })
   it('round-trips trackless blocks and the new fields', () => {

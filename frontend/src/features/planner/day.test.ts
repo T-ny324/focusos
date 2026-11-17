@@ -238,6 +238,16 @@ describe('action predicates', () => {
       false,
     ])
   })
+  it('planned admin block without a track: done, skip and move, but no start', () => {
+    const b = blk({ kind: 'admin', track_key: null })
+    expect([canStart(b), canDone(b), canPartial(b), canSkip(b), canMove(b)]).toEqual([
+      false,
+      true,
+      false,
+      true,
+      true,
+    ])
+  })
   it('active: done/partial', () => {
     const b = blk({ status: 'active' })
     expect([canStart(b), canDone(b), canPartial(b), canSkip(b)]).toEqual([false, true, true, false])

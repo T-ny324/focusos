@@ -10,11 +10,20 @@ import type {
   TutorSessionMode,
 } from './types'
 
-/** Kinds that need a track and can start a focus session (backend `WORK_BLOCK_KINDS`). */
+/** Work kinds (backend `WORK_BLOCK_KINDS`): planned work that can start a focus session when it
+ * has a track. */
 const WORK_KINDS: readonly BlockKind[] = ['focus', 'review', 'habit', 'admin', 'project']
 
 export function isWorkKind(kind: BlockKind): boolean {
   return WORK_KINDS.includes(kind)
+}
+
+/** Kinds the editor must give a track. The backend files project rows on the `projects` track and
+ * admin rows on no track when none is chosen, so only these are rejected without one. */
+const TRACK_REQUIRED_KINDS: readonly BlockKind[] = ['focus', 'review', 'habit']
+
+export function needsTrack(kind: BlockKind): boolean {
+  return TRACK_REQUIRED_KINDS.includes(kind)
 }
 
 export type Tier = 1 | 2 | 3
@@ -190,7 +199,7 @@ export function toBlockIn(row: EditorRow): BlockIn {
 export function validateRows(rows: EditorRow[]): string | null {
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i]
-    if (!r.track_key && isWorkKind(r.kind)) return `Row ${i + 1}: choose a track`
+    if (!r.track_key && needsTrack(r.kind)) return `Row ${i + 1}: choose a track`
     if (r.action.trim() === '') return `Row ${i + 1}: write the specific action`
     if (!r.start || !r.end) return `Row ${i + 1}: set start and end`
     if (blockMinutes(r.start, r.end) < 1) return `Row ${i + 1}: end must be after start`

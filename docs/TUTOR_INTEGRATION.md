@@ -189,7 +189,7 @@ Interview deadlines were **not** duplicated: `add_deadline` writes to the existi
 | `get_stats_history` | `attribute_key` | `{attribute_key, name, points: [{day_key, taken_at, label, trigger, score, confidence}] (oldest first), current}` |
 | `set_day_plan` | `date`, `blocks[]` (`{start, end, title, kind?, area?, mode?, notes?, optional?, priority?, topic_slugs?, attempt_ids?, track_key?}`), `summary?`, `work_window_start?`, `hard_stop?`, `deferred_notes?`, `expected_revision?` | **the way to plan a day** (never a session). One plan per date; idempotent: re-calling replaces the still-`planned` blocks and keeps in-progress/done/partial/skipped/moved ones (overlap with an in-progress or finished block → error listing the conflicts); stale `expected_revision` → error carrying the current plan. Returns the plan as `get_day_plan` does, plus `warnings` (outside the window / after the hard stop / an attempt in two blocks) |
 | `get_day_plan` | `date?` (default today) | `{date, exists, is_today, revision, status, source, summary, work_window_start, hard_stop, deferred_notes, window, current_block, blocks: [{block_id, start, end, title, kind, area, mode, status, status_note, optional, priority, track_key, notes, topics (with mastery level), items (due/covered), tutor_sessions, actual_start, actual_end, …}], coverage: {due_items_total, scheduled, covered, unscheduled[]}, totals: {planned_minutes, done_minutes, by_area, by_kind}}`; `exists: false` + the due items when there is no plan |
-| `update_block` | `block_id`, `status?` (`planned`/`done`/`partial`/`skipped`), `status_note?`, `notes?`, `start?`, `end?`, `title?`, `optional?`, `priority?`, `topic_slugs?`, `attempt_ids?` | the block; done/partial/skipped fill `actual_end`; `planned` undoes. Use `start_session(block_id=…)` to put a block in progress |
+| `update_block` | `block_id`, `status?` (`planned`/`done`/`partial`/`skipped`), `status_note?`, `notes?`, `start?`, `end?`, `title?`, `optional?`, `priority?`, `topic_slugs?`, `attempt_ids?` | the block as `get_day_plan` lists it (re-read after the update); done/partial/skipped fill `actual_end`; `planned` undoes. Topics must be in the block's area (review blocks may mix). Use `start_session(block_id=…)` to put a block in progress |
 | `move_block` | `block_id`, `to_date`, `start?`, `end?` | `{original (now moved), moved_to}`; the copy keeps notes/topics/items; without a time it takes its own slot if free, else the first free slot in the target window; breaks/meals never move |
 | `carry_over` | `from_date`, `to_date` | `{moved[], unmoved[{block, reason}]}` for every planned/partial work block of `from_date` |
 
@@ -252,5 +252,10 @@ time_seconds?, is_variant_of?, error_tags[], notes?, attempted_at?}]}`.
     with `block_status`). `delete_session` removes empty sessions only. The spec's `day_plans` /
     `plan_blocks` tables map onto the planner's `plans` / `plan_blocks`: "study" is the planner's
     `focus` kind, "in_progress" is `active`, a block's `title` is its `action`, and work blocks carry a
-    FocusOS `track_key` (derived from the area when omitted) so they can also start the app's focus
-    timer. `next_session_plan` remains for tutoring notes only.
+    FocusOS `track_key` (derived kind first when omitted: project → `projects`, admin → none, study/review
+    from the area) so they can also start the app's focus timer. `next_session_plan` remains for tutoring
+    notes only.
+11. **2026-11-17 fixes.** `update_block` returns the block re-read as `get_day_plan` lists it (topics and
+    items were empty in the response before). Topic slugs from another area are refused with "topic(s) X
+    (area Prob) don't match block area Code" instead of "unknown topic slug"; `review` blocks may mix areas.
+    Project blocks no longer land on `leetcode` and admin blocks no longer on `applications`.

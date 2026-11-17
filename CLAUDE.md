@@ -11,7 +11,7 @@ Approved plan: `~/.claude/plans/peaceful-crafting-clover.md`.
 | M1 daily-use MVP | **done** | 7 backend modules, 9 frontend features, reviewer findings fixed, `make check` green |
 | M2 learning engine | **done** | SRS, projects, applications, brain gym, rule-based draft generator; reviewer findings fixed; migration `6a64642dae9e` |
 | M3 self-knowledge | **stats radar done** (2026-11-15) | Profile → Stats radar + immutable snapshots shipped first (migration `b603b06f5df7`); focus analytics, weekly review, export still open |
-| Day plans (chat ↔ planner) | **done** (2026-11-17) | Today view by date, `set_day_plan`/`get_day_plan`/`update_block`/`move_block`/`carry_over` MCP tools, tutor sessions linked to blocks; migration `f9a28c4b6a93` |
+| Day plans (chat ↔ planner) | **done** (2026-11-17) | Today view by date, `set_day_plan`/`get_day_plan`/`update_block`/`move_block`/`carry_over` MCP tools, tutor sessions linked to blocks; migrations `f9a28c4b6a93`, `3c7d1e5a9b42` (kind-first tracks) |
 | M4 agents | — | planner/review/profiler/curriculum agents, Anthropic backend |
 
 ## Commands
@@ -162,8 +162,9 @@ another module; they list such needs under "Needs from integration".
   table. Vocabulary mapping: "study" = `focus`, "in_progress" = `active`, `title` = `action`, `app` source =
   `manual`; new enum values `BlockKind` meal/unavailable/project/stop, `BlockStatus.moved`, `PlanSource`
   chat/carryover. **`plan_blocks.track_key` is nullable**: break/meal/unavailable/stop have no track and are never
-  the "next block"; work kinds derive a track from `area` (Prob/Stats → probability, Fin → brainteasers, Code →
-  leetcode, Code + `ml-` topic → ml_pipelines, admin → applications). Tutor ↔ planner linking goes through events
+  the "next block"; work kinds derive a track kind first (project → `projects`, admin → none) and otherwise from
+  `area` (Prob/Stats → probability, Fin → brainteasers, Code → leetcode, Code + `ml-` topic → ml_pipelines; see the
+  2026-11-17 "Day plans fixes" entry). Tutor ↔ planner linking goes through events
   (`TutorSessionStarted`/`TutorSessionEnded` carry `plan_block_id`, `block_status`, `ended_at`) because planner
   already depends on tutor's service. `PUT /planner/day` replaces only `planned` blocks, keeps the rest, rejects
   overlap with active/done/partial blocks (skipped/moved don't hold their slot), and refuses a stale
@@ -184,6 +185,18 @@ another module; they list such needs under "Needs from integration".
   messages). Deleting an open tutor session linked to a block is refused. `set_day_plan`'s docstring now says
   work blocks need `area` or `track_key`, that it replaces UI-edited and carried-over planned blocks, and that
   `""` clears summary/deferred notes.
+- 2026-11-17 **Day plans fixes: fresh block responses, topic areas, kind-first tracks.** (1) `PATCH`/`GET
+  /planner/blocks/{id}` return `DayBlockOut` re-read through `day_view` after the commit, so `update_block`'s
+  response (MCP too) can never disagree with `get_day_plan` (it used to return the in-memory row without
+  `topics`/`items`). (2) Topic slugs are looked up across all areas: a slug that exists nowhere is "unknown topic
+  slug(s)"; one from another area is "topic(s) X (area Prob) don't match block area Code". **Rule chosen: `review`
+  blocks may mix areas** (evening recall spans Prob/Fin/Code; their track follows `area`, else the first topic's
+  area); every other kind must match. (3) The track rule is kind first: `project` → new seed track `projects`
+  (tier 2, target 0 so the draft planner ignores it; name wifi_scanner/dsp_projects/fpga explicitly instead),
+  `admin` → no track (trackless admin blocks can be done/skipped/moved, not started), study/review/habit by area
+  as before. The old rule filed project time under leetcode and buffers under applications. Migration
+  `3c7d1e5a9b42` re-filed chat-written blocks only (draft/manual plans chose tracks explicitly). The editor only
+  demands a track for focus/review/habit rows.
 - 2026-10-26 **SQLAlchemy 2.0 + Pydantic v2, not SQLModel** — strict mypy support and no lag behind Pydantic.
 - 2026-10-26 **Python 3.12 via uv-managed interpreter** (system has 3.13/3.14 only); `uv` installed via Homebrew.
 - 2026-10-26 **Extra `braingym` module** so `tracks` stays about curricula/projects.

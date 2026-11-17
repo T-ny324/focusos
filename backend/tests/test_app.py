@@ -28,7 +28,7 @@ def test_every_module_is_mounted_with_status(client: TestClient) -> None:
 
 def test_seed_loads_tracks_habits_prefs(client: TestClient) -> None:
     tracks = client.get("/api/tracks").json()
-    assert len(tracks) == 14
+    assert len(tracks) == 15
     assert {t["tier"] for t in tracks} == {1, 2, 3}
     assert tracks[0]["key"] == "tradinginterview"  # ordered by tier, sort_order
     habits = client.get("/api/habits").json()

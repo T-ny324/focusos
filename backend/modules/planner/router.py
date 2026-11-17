@@ -188,15 +188,19 @@ def carry_over(body: schemas.CarryOverRequest, session: SessionDep) -> schemas.C
         return PlannerService(session).carry_over(body)
 
 
-@router.get("/blocks/{block_id}", response_model=schemas.BlockOut)
-def get_block(block_id: int, session: SessionDep) -> schemas.BlockOut:
+@router.get("/blocks/{block_id}", response_model=schemas.DayBlockOut)
+def get_block(block_id: int, session: SessionDep) -> schemas.DayBlockOut:
+    """One block as `GET /day` lists it (links resolved, window flags). 404 unknown."""
     with _http_errors():
         return PlannerService(session).get_block(block_id)
 
 
-@router.patch("/blocks/{block_id}", response_model=schemas.BlockOut)
-def update_block(block_id: int, body: schemas.BlockUpdate, session: SessionDep) -> schemas.BlockOut:
-    """Edit one block (status, notes, times, links). 409 overlap or illegal status change."""
+@router.patch("/blocks/{block_id}", response_model=schemas.DayBlockOut)
+def update_block(
+    block_id: int, body: schemas.BlockUpdate, session: SessionDep
+) -> schemas.DayBlockOut:
+    """Edit one block (status, notes, times, links); the response is the block re-read as
+    `GET /day` serialises it. 409 overlap or illegal status change."""
     with _http_errors():
         return PlannerService(session).update_block(block_id, body)
 
