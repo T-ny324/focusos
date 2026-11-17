@@ -44,7 +44,7 @@ export function PlanBlockList({ dayKey, compact = false }: { dayKey?: string; co
     )
   }
 
-  const nextId = blocks.find((b) => b.status === 'planned')?.id
+  const nextId = blocks.find((b) => b.status === 'planned' && b.track_key)?.id
   const sessionOpen = Boolean(session.data)
 
   const startBlock = (b: BlockOut) =>
@@ -68,7 +68,9 @@ export function PlanBlockList({ dayKey, compact = false }: { dayKey?: string; co
             </span>
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <TrackBadge trackKey={b.track_key} tracks={tracks.data} className="shrink-0" />
+                {b.track_key ? (
+                  <TrackBadge trackKey={b.track_key} tracks={tracks.data} className="shrink-0" />
+                ) : null}
                 {b.kind !== 'focus' ? (
                   <span className="shrink-0 rounded border border-border px-1 text-[10px] uppercase tracking-wide text-muted">
                     {b.kind}
@@ -93,15 +95,17 @@ export function PlanBlockList({ dayKey, compact = false }: { dayKey?: string; co
             <span className="flex w-40 shrink-0 justify-end gap-1.5">
               {b.status === 'planned' ? (
                 <>
-                  <Button
-                    variant="ghost"
-                    className="px-2 py-0.5 text-xs"
-                    disabled={sessionOpen || start.isPending}
-                    title={sessionOpen ? 'A session is already running' : undefined}
-                    onClick={() => startBlock(b)}
-                  >
-                    Start
-                  </Button>
+                  {b.track_key ? (
+                    <Button
+                      variant="ghost"
+                      className="px-2 py-0.5 text-xs"
+                      disabled={sessionOpen || start.isPending}
+                      title={sessionOpen ? 'A session is already running' : undefined}
+                      onClick={() => startBlock(b)}
+                    >
+                      Start
+                    </Button>
+                  ) : null}
                   {b.kind === 'review' ? (
                     <Button
                       variant="ghost"

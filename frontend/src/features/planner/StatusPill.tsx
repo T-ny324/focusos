@@ -6,6 +6,7 @@ const STYLES: Record<BlockStatus, string> = {
   done: 'border-ok/50 text-ok',
   partial: 'border-warn/50 text-warn',
   skipped: 'border-bad/50 text-bad',
+  moved: 'border-border text-muted opacity-70',
 }
 
 export function StatusPill({

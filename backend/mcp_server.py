@@ -11,15 +11,17 @@ stdout is the protocol channel: log to stderr only.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import sys
-from datetime import date
+from datetime import date, time
 from typing import Any, Literal
 
 import httpx
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from pydantic import BaseModel, Field
 
 API_URL = os.environ.get("FOCUSOS_API_URL", "http://127.0.0.1:8321/api").rstrip("/")
 TIMEOUT = float(os.environ.get("FOCUSOS_MCP_TIMEOUT", "15"))
@@ -46,6 +48,12 @@ ErrorTag = Literal[
     "COMMS",
 ]
 INTERVIEW_STAGES = ("online_test", "interview", "final")
+BlockKind = Literal[
+    "study", "focus", "review", "break", "meal", "unavailable", "project", "admin", "stop"
+]
+BlockStatusUpdate = Literal["planned", "done", "partial", "skipped"]
+BlockStatusOnEnd = Literal["done", "partial", "skipped"]
+SUGGESTABLE_KINDS = ("focus", "review")
 
 server = MCPServer(
     "focusos",
@@ -55,15 +63,23 @@ server = MCPServer(
         "so log_attempt and end_session default to it; pass tutor_session_id only to target a "
         "specific session. Read get_due_items and get_mastery at the start of a session. "
         "get_stats is Tony's attribute radar (0-100 per attribute, with the basis); "
-        "save_stats_snapshot at the end of a study day records it for history. All dates are "
-        "YYYY-MM-DD in Europe/London; a day rolls over at 04:00."
+        "save_stats_snapshot at the end of a study day records it for history. Day plans: "
+        "set_day_plan writes a dated, time-blocked plan (one plan per date, idempotent) and "
+        "get_day_plan reads it with due-item coverage; never open a tutor session just to store "
+        "a plan. All dates are YYYY-MM-DD in Europe/London; a day rolls over at 04:00."
     ),
 )
 
 
 class FocusOSError(ToolError):
     """A clear, tutor-readable error (invalid input, state conflict, app not running).
-    Subclassing ToolError makes the SDK return the message to the client instead of hiding it."""
+    Subclassing ToolError makes the SDK return the message to the client instead of hiding it.
+    `status` / `detail` carry the API response when there was one."""
+
+    def __init__(self, message: str, status: int | None = None, detail: Any = None) -> None:
+        super().__init__(message)
+        self.status = status
+        self.detail = detail
 
 
 def _http() -> httpx.Client:
@@ -87,7 +103,10 @@ def _call(method: str, path: str, *, json: Any = None, params: dict[str, Any] | 
             detail = resp.json().get("detail", resp.text)
         except ValueError:
             detail = resp.text
-        raise FocusOSError(f"{method} {path} -> {resp.status_code}: {detail}")
+        shown = detail.get("message", detail) if isinstance(detail, dict) else detail
+        raise FocusOSError(
+            f"{method} {path} -> {resp.status_code}: {shown}", resp.status_code, detail
+        )
     if resp.status_code == 204:
         return None
     return resp.json()
@@ -106,21 +125,72 @@ def _day(value: str | None, name: str) -> str | None:
         raise FocusOSError(f"{name} must be YYYY-MM-DD, got {value!r}") from exc
 
 
+def _hhmm(value: str | None, name: str) -> str | None:
+    """Local wall-clock time as HH:MM (24 h)."""
+    if value is None or value == "":
+        return None
+    text = value.strip()
+    try:
+        parsed = time.fromisoformat(text)
+    except ValueError as exc:
+        raise FocusOSError(f"{name} must be HH:MM (24-hour, Europe/London), got {value!r}") from exc
+    return parsed.strftime("%H:%M")
+
+
 # --- sessions ---------------------------------------------------------------------------
 
 
 @server.tool()
-def start_session(mode: Mode, goal: str) -> dict[str, Any]:
-    """Open a tutoring session. Fails (409) while another session is still open: end it first.
-    Returns tutor_session_id; log_attempt and end_session use the open session by default, so you
-    only need to pass it back to target a specific session."""
-    row = _call("POST", "/tutor/sessions", json={"mode": mode, "goal": goal})
-    return {
+def start_session(mode: Mode, goal: str, block_id: int | None = None) -> dict[str, Any]:
+    """Open a tutoring session (for actually tutoring: questions, drills, learning). Fails (409)
+    while another session is still open: end it first. Returns tutor_session_id; log_attempt and
+    end_session use the open session by default, so you only need to pass it back to target a
+    specific session. Pass `block_id` (from get_day_plan) to work on a planned block: the block
+    becomes in-progress and the session is linked to it. Without `block_id`, a `suggested_block`
+    is returned when a study/review block of today's plan covers the current time — it is NOT
+    linked automatically; call start_session again with that block_id if it is the right one.
+    Do NOT open a session to store a day plan: use set_day_plan."""
+    suggested: dict[str, Any] | None = None
+    if block_id is not None:
+        block = _call("GET", f"/planner/blocks/{block_id}")  # 404 → clear error before starting
+        if block["status"] in ("done", "skipped", "moved"):
+            raise FocusOSError(
+                f"block {block_id} ({block['action']}) is {block['status']}; pick a planned "
+                "block from get_day_plan or omit block_id"
+            )
+    else:
+        suggested = _suggested_block()
+    row = _call(
+        "POST",
+        "/tutor/sessions",
+        json={"mode": mode, "goal": goal, "plan_block_id": block_id},
+    )
+    out = {
         "tutor_session_id": row["id"],
         "mode": row["mode"],
         "goal": row["goal"],
         "started_at": row["started_at"],
+        "block_id": row.get("plan_block_id"),
     }
+    if block_id is None:
+        out["suggested_block"] = suggested
+    return out
+
+
+def _suggested_block() -> dict[str, Any] | None:
+    """Today's study/review block covering now, if it is still planned or in progress."""
+    view = _call("GET", "/planner/day")
+    current = view.get("current_block_id")
+    if current is None:
+        return None
+    for block in view.get("blocks", []):
+        if (
+            block["id"] == current
+            and block["kind"] in SUGGESTABLE_KINDS
+            and block["status"] in ("planned", "active")
+        ):
+            return _block_summary(block)
+    return None
 
 
 @server.tool()
@@ -178,23 +248,33 @@ def end_session(
     habits_observed: str,
     next_session_plan: list[str],
     tutor_session_id: int | None = None,
+    block_status: BlockStatusOnEnd | None = None,
 ) -> dict[str, Any]:
     """Close the currently open tutor session (or `tutor_session_id` if given) and store what was
-    gained, habits observed and the plan for next time. Returns the session summary: score (0–1),
-    avg hint rung, % of timed attempts on target, counts by result and by error tag, topics touched.
-    Fails with a clear message when no session is open."""
+    gained and the habits observed. `next_session_plan` is for *tutoring notes for the next
+    session* (what to drill, what to re-test) — NOT for a day schedule: write those with
+    set_day_plan. If the session was started with a block_id, the linked block is closed as
+    `block_status` (default done; partial / skipped when the block was not really completed) with
+    its actual end time. Returns the session summary: score (0–1), avg hint rung, % of timed
+    attempts on target, counts by result and by error tag, topics touched. Fails with a clear
+    message when no session is open."""
     target = "current" if tutor_session_id is None else str(tutor_session_id)
-    return _summary(
-        _call(
-            "POST",
-            f"/tutor/sessions/{target}/end",
-            json={
-                "gains": gains,
-                "habits_observed": habits_observed,
-                "next_session_plan": next_session_plan,
-            },
-        )
-    )
+    body: dict[str, Any] = {
+        "gains": gains,
+        "habits_observed": habits_observed,
+        "next_session_plan": next_session_plan,
+    }
+    if block_status is not None:
+        body["block_status"] = block_status
+    return _summary(_call("POST", f"/tutor/sessions/{target}/end", json=body))
+
+
+@server.tool()
+def delete_session(tutor_session_id: int) -> dict[str, Any]:
+    """Delete a tutor session that has **no attempts** (an empty "planning only" session created
+    by mistake). Refused (409) when the session has attempts: those are evidence."""
+    _call("DELETE", f"/tutor/sessions/{tutor_session_id}")
+    return {"deleted": True, "tutor_session_id": tutor_session_id}
 
 
 @server.tool()
@@ -213,6 +293,7 @@ def _summary(session: dict[str, Any]) -> dict[str, Any]:
         "gains": session.get("gains"),
         "habits_observed": session.get("habits_observed"),
         "next_session_plan": session.get("next_session_plan") or [],
+        "block_id": session.get("plan_block_id"),
     }
     summary = session.get("summary") or {}
     out.update(summary)
@@ -452,6 +533,316 @@ def get_stats_history(attribute_key: str) -> dict[str, Any]:
             for p in hist["points"]
         ],
         "current": _axis(current) if current else None,
+    }
+
+
+# --- day plans (planner module) -----------------------------------------------------------
+
+
+class PlanBlock(BaseModel):
+    """One time block of a day plan, as a chat writes it."""
+
+    start: str = Field(description="HH:MM local (Europe/London)")
+    end: str = Field(description="HH:MM local, after start")
+    title: str = Field(min_length=1, max_length=300, description='short, e.g. "ML cold rebuild"')
+    kind: BlockKind = Field(
+        default="study",
+        description="study (deep work on a topic), review (due items), project, admin, break, "
+        "meal, unavailable, stop",
+    )
+    area: Literal["Prob", "Stats", "Fin", "Code"] | None = Field(
+        default=None, description="tutor area; also picks the default track for work blocks"
+    )
+    mode: Mode | None = Field(default=None, description="the start_session mode to use for it")
+    notes: str | None = Field(
+        default=None,
+        max_length=4000,
+        description="the detailed instructions: targets, checks, what to say aloud",
+    )
+    optional: bool = Field(default=False, description="cut first if the day overruns")
+    priority: int = Field(default=2, ge=1, le=3, description="1 = must do, 3 = nice to have")
+    topic_slugs: list[str] = Field(
+        default_factory=list, description="tutor topic slugs from get_mastery / list_topics"
+    )
+    attempt_ids: list[int] = Field(
+        default_factory=list, description="due review items (attempt_id from get_due_items)"
+    )
+    track_key: str | None = Field(
+        default=None,
+        description="FocusOS track (probability, leetcode, ml_pipelines, wifi_scanner, …); "
+        "derived from area/kind when omitted",
+    )
+
+
+def _block_summary(block: dict[str, Any]) -> dict[str, Any]:
+    kind = block["kind"]
+    return {
+        "block_id": block["id"],
+        "start": block["start_time"][:5],
+        "end": block["end_time"][:5],
+        "title": block["action"],
+        "kind": "study" if kind == "focus" else kind,
+        "area": block.get("area"),
+        "mode": block.get("mode"),
+        "status": block["status"],
+        "optional": block.get("optional", False),
+        "priority": block.get("priority", 2),
+        "track_key": block.get("track_key"),
+        "planned_minutes": block["planned_minutes"],
+    }
+
+
+def _block_full(block: dict[str, Any]) -> dict[str, Any]:
+    out = _block_summary(block)
+    out.update(
+        {
+            "notes": block.get("notes"),
+            "status_note": block.get("status_note"),
+            "actual_start": block.get("actual_start"),
+            "actual_end": block.get("actual_end"),
+            "actual_minutes": block.get("actual_minutes"),
+            "moved_to_block_id": block.get("moved_to_block_id"),
+            "topics": [
+                {"slug": t["slug"], "name": t["name"], "area": t["area"], "level": t["level"]}
+                for t in block.get("topics", [])
+            ],
+            "items": [
+                {
+                    "attempt_id": i["attempt_id"],
+                    "area": i["area"],
+                    "topic": i["topic"],
+                    "item": i["item"],
+                    "next_due": i["next_due"],
+                    "due": i["due"],
+                    "covered": i["covered"],
+                }
+                for i in block.get("items", [])
+            ],
+            "tutor_sessions": [
+                {
+                    "tutor_session_id": x["tutor_session_id"],
+                    "mode": x["mode"],
+                    "goal": x["goal"],
+                    "started_at": x["started_at"],
+                    "ended_at": x["ended_at"],
+                    "attempts": x["attempts"],
+                }
+                for x in block.get("tutor_sessions", [])
+            ],
+            "after_hard_stop": block.get("after_hard_stop", False),
+            "outside_window": block.get("outside_window", False),
+        }
+    )
+    return out
+
+
+def _hms(value: Any) -> str | None:
+    return value[:5] if isinstance(value, str) else None
+
+
+def _plan_view(view: dict[str, Any]) -> dict[str, Any]:
+    blocks = view.get("blocks", [])
+    current = view.get("current_block_id")
+    hms = _hms
+    return {
+        "date": view["day_key"],
+        "exists": view["exists"],
+        "is_today": view["is_today"],
+        "revision": view.get("revision"),
+        "status": view.get("status"),
+        "source": view.get("source"),
+        "summary": view.get("summary"),
+        "work_window_start": hms(view.get("work_window_start")),
+        "hard_stop": hms(view.get("hard_stop")),
+        "deferred_notes": view.get("deferred_notes"),
+        "window": {
+            "start": hms(view["window"]["start"]),
+            "end": hms(view["window"]["end"]),
+            "from_plan": view["window"]["from_plan"],
+        },
+        "current_block": next((_block_summary(b) for b in blocks if b["id"] == current), None),
+        "blocks": [_block_full(b) for b in blocks],
+        "coverage": view["coverage"],
+        "totals": view["totals"],
+        "warnings": view.get("warnings", []),
+    }
+
+
+def _block_payload(b: PlanBlock | dict[str, Any]) -> dict[str, Any]:
+    block = b if isinstance(b, PlanBlock) else PlanBlock.model_validate(b)
+    kind = "focus" if block.kind == "study" else block.kind
+    return {
+        "start_time": _hhmm(block.start, "start"),
+        "end_time": _hhmm(block.end, "end"),
+        "action": block.title.strip(),
+        "kind": kind,
+        "area": block.area,
+        "mode": block.mode,
+        "notes": block.notes,
+        "optional": block.optional,
+        "priority": block.priority,
+        "topic_slugs": list(block.topic_slugs),
+        "attempt_ids": list(block.attempt_ids),
+        "track_key": block.track_key,
+    }
+
+
+@server.tool()
+def set_day_plan(
+    date: str,
+    blocks: list[PlanBlock],
+    summary: str | None = None,
+    work_window_start: str | None = None,
+    hard_stop: str | None = None,
+    deferred_notes: str | None = None,
+    expected_revision: int | None = None,
+) -> dict[str, Any]:
+    """Use this to plan a day. Do NOT create a tutoring session to store a plan. Writes the plan
+    for `date` (YYYY-MM-DD) in one idempotent call: there is one plan per date; calling it again
+    replaces the blocks that are still `planned` and keeps blocks already in progress / done /
+    partial / skipped / moved (a new block overlapping an in-progress or finished block is an
+    error listing the conflicts). Pass `expected_revision` (from get_day_plan) to fail instead of
+    overwriting a plan another chat changed meanwhile. Each block: start, end (HH:MM), title,
+    kind, optional area/mode/notes/optional/priority/topic_slugs/attempt_ids/track_key. Rejected
+    as a whole on: bad times, end <= start, overlapping blocks, unknown topic slug or attempt id,
+    a date more than 60 days in the past. Accepted with `warnings` when a block lies outside
+    work_window_start–hard_stop or an attempt is in two blocks. `deferred_notes` records what
+    was deliberately left out and why. Returns the full plan as get_day_plan does."""
+    day = _day(date, "date")
+    if not blocks:
+        raise FocusOSError("blocks must not be empty (use update_block / move_block to edit)")
+    body: dict[str, Any] = {
+        "day_key": day,
+        "blocks": [_block_payload(b) for b in blocks],
+        "source": "chat",
+        "expected_revision": expected_revision,
+    }
+    if summary is not None:
+        body["summary"] = summary.strip() or None
+    if work_window_start is not None:
+        body["work_window_start"] = _hhmm(work_window_start, "work_window_start")
+    if hard_stop is not None:
+        body["hard_stop"] = _hhmm(hard_stop, "hard_stop")
+    if deferred_notes is not None:
+        body["deferred_notes"] = deferred_notes.strip() or None
+    try:
+        view = _call("PUT", "/planner/day", json=body)
+    except FocusOSError as exc:
+        detail = exc.detail if isinstance(exc.detail, dict) else {}
+        if exc.status == 409 and detail.get("error") == "revision_mismatch":
+            current = _plan_view(detail["plan"])
+            raise FocusOSError(
+                f"{detail.get('message')} Nothing was written. Re-read the plan and pass "
+                f"expected_revision={detail.get('current_revision')} (or omit it). Current plan: "
+                + json.dumps(current, ensure_ascii=False),
+                exc.status,
+                exc.detail,
+            ) from exc
+        raise
+    return _plan_view(view)
+
+
+@server.tool()
+def get_day_plan(date: str | None = None) -> dict[str, Any]:
+    """The day plan for `date` (default today, local) with every block's status, notes, linked
+    topics (with mastery level), linked due items (`covered` once re-logged in a linked session)
+    and tutor sessions; `current_block` (today only); `coverage` = due items as of that date vs
+    the ones scheduled in blocks (`unscheduled` lists what is not planned anywhere); `totals` =
+    planned minutes by area/kind and done minutes. Without a plan it returns `exists: false` and
+    the due items — never an error. Use the `revision` with set_day_plan and the block_ids with
+    start_session / update_block / move_block."""
+    params = {"day_key": _day(date, "date")} if date else None
+    return _plan_view(_call("GET", "/planner/day", params=params))
+
+
+@server.tool()
+def update_block(
+    block_id: int,
+    status: BlockStatusUpdate | None = None,
+    status_note: str | None = None,
+    notes: str | None = None,
+    start: str | None = None,
+    end: str | None = None,
+    title: str | None = None,
+    optional: bool | None = None,
+    priority: int | None = None,
+    topic_slugs: list[str] | None = None,
+    attempt_ids: list[int] | None = None,
+) -> dict[str, Any]:
+    """Edit one block in place (only the fields you pass change). `status`: done / partial /
+    skipped close it and fill its actual end time; `planned` undoes that. To put a block in
+    progress use start_session(block_id=…), not this. Times are validated like set_day_plan
+    (no overlap with the day's other live blocks). `attempt_ids` / `topic_slugs` replace the
+    block's links (e.g. to schedule an unscheduled due item: pass the existing ids plus the new
+    one)."""
+    body: dict[str, Any] = {}
+    if status is not None:
+        body["status"] = status
+    if status_note is not None:
+        body["status_note"] = status_note
+    if notes is not None:
+        body["notes"] = notes
+    if start is not None:
+        body["start_time"] = _hhmm(start, "start")
+    if end is not None:
+        body["end_time"] = _hhmm(end, "end")
+    if title is not None:
+        body["action"] = title.strip()
+    if optional is not None:
+        body["optional"] = optional
+    if priority is not None:
+        body["priority"] = priority
+    if topic_slugs is not None:
+        body["topic_slugs"] = topic_slugs
+    if attempt_ids is not None:
+        body["attempt_ids"] = attempt_ids
+    if not body:
+        raise FocusOSError("nothing to update: pass at least one field")
+    block = _call("PATCH", f"/planner/blocks/{block_id}", json=body)
+    return _block_full(block)
+
+
+@server.tool()
+def move_block(
+    block_id: int, to_date: str, start: str | None = None, end: str | None = None
+) -> dict[str, Any]:
+    """Move a planned (or partially done) block to another day: a copy with its notes, topics and
+    items is created on `to_date` (that day's plan is created if needed) and the original is
+    marked `moved`. Without `start`/`end` the copy keeps its time if that slot is free, else takes
+    the first free slot of the same length inside that day's work window; fails when nothing
+    fits. Breaks, meals, unavailable and stop blocks are never moved."""
+    body: dict[str, Any] = {"to_day_key": _day(to_date, "to_date")}
+    if start is not None:
+        body["start_time"] = _hhmm(start, "start")
+    if end is not None:
+        body["end_time"] = _hhmm(end, "end")
+    res = _call("POST", f"/planner/blocks/{block_id}/move", json=body)
+    return {
+        "original": _block_summary(res["original"]),
+        "moved_to": _block_summary(res["moved_to"]),
+    }
+
+
+@server.tool()
+def carry_over(from_date: str, to_date: str) -> dict[str, Any]:
+    """Carry every unfinished (planned or partial) study/review/project/admin block of
+    `from_date` over to `to_date` with move_block semantics, e.g. at the end of a day that ran
+    out. Returns what moved and what did not fit (with the reason). Breaks and meals stay."""
+    res = _call(
+        "POST",
+        "/planner/day/carry-over",
+        json={"from_day_key": _day(from_date, "from_date"), "to_day_key": _day(to_date, "to_date")},
+    )
+    return {
+        "from_date": res["from_day_key"],
+        "to_date": res["to_day_key"],
+        "moved": [
+            {"original": _block_summary(m["original"]), "moved_to": _block_summary(m["moved_to"])}
+            for m in res["moved"]
+        ],
+        "unmoved": [
+            {"block": _block_summary(u["block"]), "reason": u["reason"]} for u in res["unmoved"]
+        ],
     }
 
 

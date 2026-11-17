@@ -1,5 +1,21 @@
 /** Pure helpers for the plan editor (no React, no DOM). Unit-tested in plan.test.ts. */
-import type { BlockIn, BlockKind, BlockOut, BlockStatus, PlanOut, PresetKind } from './types'
+import type {
+  BlockIn,
+  BlockKind,
+  BlockOut,
+  BlockStatus,
+  PlanOut,
+  PresetKind,
+  TutorArea,
+  TutorSessionMode,
+} from './types'
+
+/** Kinds that need a track and can start a focus session (backend `WORK_BLOCK_KINDS`). */
+const WORK_KINDS: readonly BlockKind[] = ['focus', 'review', 'habit', 'admin', 'project']
+
+export function isWorkKind(kind: BlockKind): boolean {
+  return WORK_KINDS.includes(kind)
+}
 
 export type Tier = 1 | 2 | 3
 
@@ -48,13 +64,13 @@ export function overlaps(blocks: { start: string; end: string }[]): [number, num
 
 /** Planned minutes per tier. Blocks on unknown tracks are not counted. */
 export function sumByTier(
-  blocks: { start: string; end: string; track_key: string }[],
+  blocks: { start: string; end: string; track_key: string | null }[],
   tracks: TrackLike[],
 ): Record<Tier, number> {
   const out: Record<Tier, number> = { 1: 0, 2: 0, 3: 0 }
   const byKey = new Map(tracks.map((t) => [t.key, t]))
   for (const b of blocks) {
-    const tier = byKey.get(b.track_key)?.tier
+    const tier = b.track_key ? byKey.get(b.track_key)?.tier : undefined
     if (tier === 1 || tier === 2 || tier === 3) out[tier] += blockMinutes(b.start, b.end)
   }
   return out
@@ -105,12 +121,19 @@ export interface EditorRow {
   id: number | null
   start: string
   end: string
+  /** '' = none (non-work kinds only). */
   track_key: string
   action: string
   place: string
   kind: BlockKind
   preset: PresetKind | ''
   review_item_ids: number[]
+  // Round-tripped so a save never drops them.
+  notes: string
+  optional: boolean
+  priority: number
+  area: TutorArea | null
+  mode: TutorSessionMode | null
   // Server-owned, read-only in the editor.
   status: BlockStatus
   skip_reason: BlockOut['skip_reason']
@@ -123,12 +146,17 @@ export function rowFromBlock(b: BlockOut): EditorRow {
     id: b.id,
     start: hhmm(b.start_time),
     end: hhmm(b.end_time),
-    track_key: b.track_key,
+    track_key: b.track_key ?? '',
     action: b.action,
     place: b.place ?? '',
     kind: b.kind,
     preset: b.preset ?? '',
     review_item_ids: b.review_item_ids,
+    notes: b.notes ?? '',
+    optional: b.optional,
+    priority: b.priority,
+    area: b.area,
+    mode: b.mode,
     status: b.status,
     skip_reason: b.skip_reason,
     actual_minutes: b.actual_minutes,
@@ -144,12 +172,17 @@ export function toBlockIn(row: EditorRow): BlockIn {
     id: row.id,
     start_time: row.start,
     end_time: row.end,
-    track_key: row.track_key,
+    track_key: row.track_key === '' ? null : row.track_key,
     action: row.action.trim(),
     place: row.place.trim() === '' ? null : row.place.trim(),
     kind: row.kind,
     preset: row.preset === '' ? null : row.preset,
     review_item_ids: row.review_item_ids,
+    notes: row.notes.trim() === '' ? null : row.notes,
+    optional: row.optional,
+    priority: row.priority,
+    area: row.area,
+    mode: row.mode,
   }
 }
 
@@ -157,7 +190,7 @@ export function toBlockIn(row: EditorRow): BlockIn {
 export function validateRows(rows: EditorRow[]): string | null {
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i]
-    if (!r.track_key) return `Row ${i + 1}: choose a track`
+    if (!r.track_key && isWorkKind(r.kind)) return `Row ${i + 1}: choose a track`
     if (r.action.trim() === '') return `Row ${i + 1}: write the specific action`
     if (!r.start || !r.end) return `Row ${i + 1}: set start and end`
     if (blockMinutes(r.start, r.end) < 1) return `Row ${i + 1}: end must be after start`
@@ -214,6 +247,7 @@ export function countByStatus(rows: { status: BlockStatus }[]): Record<BlockStat
     done: 0,
     partial: 0,
     skipped: 0,
+    moved: 0,
   }
   for (const r of rows) out[r.status] += 1
   return out

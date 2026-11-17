@@ -43,6 +43,18 @@ function block(over: Partial<BlockOut> = {}): BlockOut {
     actual_minutes: null,
     review_item_ids: [],
     implementation_intention: 'At 09:00 I will Q1-Q5',
+    area: null,
+    mode: null,
+    notes: null,
+    optional: false,
+    priority: 2,
+    status_note: null,
+    moved_to_block_id: null,
+    actual_start: null,
+    actual_end: null,
+    external_id: null,
+    topic_slugs: [],
+    attempt_ids: [],
     ...over,
   }
 }
@@ -58,6 +70,11 @@ function plan(blocks: BlockOut[], available = 480): PlanOut {
     blocks,
     created_at: '',
     updated_at: '',
+    summary: null,
+    work_window_start: null,
+    hard_stop: null,
+    deferred_notes: null,
+    revision: 0,
   }
 }
 
@@ -174,6 +191,32 @@ describe('validateRows / isDirty', () => {
     expect(validateRows([ok, { ...ok, action: ' ' }])).toMatch(/Row 2/)
     expect(validateRows([{ ...ok, end: '09:00' }])).toMatch(/end must be after/)
   })
+  it('requires a track only for work kinds', () => {
+    const ok = rowFromBlock(block())
+    expect(validateRows([{ ...ok, track_key: '' }])).toMatch(/choose a track/)
+    expect(validateRows([{ ...ok, track_key: '', kind: 'project' }])).toMatch(/choose a track/)
+    expect(validateRows([{ ...ok, track_key: '', kind: 'meal' }])).toBeNull()
+  })
+  it('round-trips trackless blocks and the new fields', () => {
+    const row = rowFromBlock(
+      block({
+        track_key: null,
+        kind: 'break',
+        notes: 'n',
+        optional: true,
+        priority: 1,
+        area: 'Fin',
+      }),
+    )
+    expect(row.track_key).toBe('')
+    expect(toBlockIn(row)).toMatchObject({
+      track_key: null,
+      notes: 'n',
+      optional: true,
+      priority: 1,
+      area: 'Fin',
+    })
+  })
   it('detects edits against the server plan', () => {
     const p = plan([block()])
     const rows = [rowFromBlock(block())]
@@ -209,6 +252,7 @@ describe('countByStatus / shiftDayKey', () => {
       done: 2,
       partial: 0,
       skipped: 1,
+      moved: 0,
     })
   })
   it('shifts across month and year boundaries', () => {

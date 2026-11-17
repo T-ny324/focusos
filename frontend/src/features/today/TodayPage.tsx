@@ -5,7 +5,7 @@ import { NextActionsCard, usePipelineSummary } from '@/features/applications'
 import { PendingProposals } from '@/features/agents'
 import { useTodaySummary } from '@/features/focus'
 import { HabitChecklist, useHabitsToday } from '@/features/habits'
-import { NextBlockButton, PlanBlockList, useMvdStatus, usePlan } from '@/features/planner'
+import { DayPlanCard, NextBlockButton, useMvdStatus, usePlan } from '@/features/planner'
 import { usePracticeToday } from '@/features/practice'
 import { RitualStatus } from '@/features/review'
 import { useHealth, usePrefs } from '@/features/settings'
@@ -130,31 +130,7 @@ export function TodayPage() {
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <div className="space-y-3 lg:col-span-2">
           <NextBlockButton className="w-full" />
-          <Card
-            title="Plan"
-            action={
-              <Link to="/planner" className="text-xs text-accent hover:underline">
-                Edit plan · g p
-              </Link>
-            }
-          >
-            {plan.data === null ? (
-              <div className="space-y-1 text-sm">
-                <p className="text-muted">No plan for today.</p>
-                <Link to="/planner" className="text-accent hover:underline">
-                  Plan the day →
-                </Link>
-                <p className="text-xs text-muted">
-                  Morning plan:{' '}
-                  <Link to="/review#morning" className="hover:underline">
-                    set today's top 3 in under 2 minutes
-                  </Link>
-                </p>
-              </div>
-            ) : (
-              <PlanBlockList compact />
-            )}
-          </Card>
+          <DayPlanCard />
           {hasProjectActions ? (
             <Card title="Projects">
               <NextActionsList />

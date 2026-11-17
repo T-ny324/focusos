@@ -27,9 +27,9 @@ import {
 import { StatusPill } from './StatusPill'
 import type { BlockKind, PlanOut, PresetKind } from './types'
 
-const KIND_OPTIONS: SelectOption[] = (['focus', 'review', 'habit', 'admin', 'break'] as const).map(
-  (k) => ({ value: k, label: k }),
-)
+const KIND_OPTIONS: SelectOption[] = (
+  ['focus', 'review', 'habit', 'admin', 'project', 'break', 'meal', 'unavailable', 'stop'] as const
+).map((k) => ({ value: k, label: k }))
 const PRESET_OPTIONS: SelectOption[] = [
   { value: '', label: '— default' },
   { value: 'pomodoro', label: 'pomodoro' },
@@ -117,6 +117,11 @@ export function PlanEditor({ dayKey, plan, tracks, windowStart, presets }: PlanE
         kind: 'focus',
         preset: '',
         review_item_ids: [],
+        notes: '',
+        optional: false,
+        priority: 2,
+        area: null,
+        mode: null,
         status: 'planned',
         skip_reason: null,
         actual_minutes: null,
@@ -168,10 +173,10 @@ export function PlanEditor({ dayKey, plan, tracks, windowStart, presets }: PlanE
   const pairs = overlaps(rows.map((r) => ({ start: r.start, end: r.end })))
   const overlapped = new Set(pairs.flat())
   const over = available !== null && planned > available
-  const trackOptions: SelectOption[] = tracks.map((t) => ({
-    value: t.key,
-    label: `${t.name} · T${t.tier}`,
-  }))
+  const trackOptions: SelectOption[] = [
+    { value: '', label: '— none' },
+    ...tracks.map((t) => ({ value: t.key, label: `${t.name} · T${t.tier}` })),
+  ]
 
   return (
     <div className="space-y-4">
@@ -204,7 +209,7 @@ export function PlanEditor({ dayKey, plan, tracks, windowStart, presets }: PlanE
             ))}
           </div>
           <div className="text-xs text-muted">
-            {(['planned', 'active', 'done', 'partial', 'skipped'] as const)
+            {(['planned', 'active', 'done', 'partial', 'skipped', 'moved'] as const)
               .filter((s) => counts[s] > 0)
               .map((s) => `${counts[s]} ${s}`)
               .join(' · ') || 'no blocks'}
@@ -338,8 +343,27 @@ export function PlanEditor({ dayKey, plan, tracks, windowStart, presets }: PlanE
                       ×
                     </button>
                   </div>
+                  <div className="mt-1 flex items-center gap-3 pl-1">
+                    <Input
+                      className="flex-1"
+                      value={r.notes}
+                      maxLength={4000}
+                      placeholder="notes / details"
+                      aria-label={`Row ${i + 1} notes`}
+                      onChange={(e) => patch(r.key, { notes: e.target.value })}
+                    />
+                    <label className="flex shrink-0 items-center gap-1.5 text-xs text-muted">
+                      <input
+                        type="checkbox"
+                        checked={r.optional}
+                        aria-label={`Row ${i + 1} optional`}
+                        onChange={(e) => patch(r.key, { optional: e.target.checked })}
+                      />
+                      optional
+                    </label>
+                  </div>
                   <div className="mt-1 flex flex-wrap items-center gap-x-3 pl-1 text-xs text-muted">
-                    <TrackBadge trackKey={r.track_key} tracks={tracks} />
+                    {r.track_key ? <TrackBadge trackKey={r.track_key} tracks={tracks} /> : null}
                     <span className="truncate">{intentionText(r)}</span>
                     <span className="font-mono">{blockMinutes(r.start, r.end)}m</span>
                     {overlapped.has(i) ? (

@@ -4,7 +4,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useToast } from '@/components/ui/useToast'
 import { api, ApiError, qs } from '@/lib/api'
 import type {
+  BlockMove,
   BlockOut,
+  BlockUpdate,
+  CarryOverRequest,
+  CarryOverResult,
+  DayPlanView,
+  MoveResult,
   GenerateRequest,
   GenerateResult,
   CompletionStats,
@@ -20,6 +26,7 @@ import type {
 export const plannerKeys = {
   all: ['planner'] as const,
   plan: (dayKey?: string) => ['planner', 'plan', dayKey ?? null] as const,
+  day: (dayKey?: string) => ['planner', 'day', dayKey ?? null] as const,
   next: (dayKey?: string) => ['planner', 'next', dayKey ?? null] as const,
   mvd: (dayKey?: string) => ['planner', 'mvd', dayKey ?? null] as const,
   stats: (start?: string, end?: string) =>
@@ -40,6 +47,20 @@ export function fetchMvd(dayKey?: string): Promise<MvdStatus> {
 
 export function fetchStats(start?: string, end?: string): Promise<CompletionStats> {
   return api.get<CompletionStats>(`/planner/stats${qs({ start, end })}`)
+}
+
+export function fetchDay(dayKey?: string): Promise<DayPlanView> {
+  return api.get<DayPlanView>(`/planner/day${qs({ day_key: dayKey })}`)
+}
+
+/** The Today view's day plan. Re-polled every minute so `current_block_id` stays fresh. */
+export function useDayView(dayKey?: string) {
+  return useQuery({
+    queryKey: plannerKeys.day(dayKey),
+    queryFn: () => fetchDay(dayKey),
+    refetchInterval: 60_000,
+    refetchOnWindowFocus: true,
+  })
 }
 
 export function usePlan(dayKey?: string) {
@@ -144,5 +165,30 @@ export function useGenerateDraft() {
     (body: GenerateRequest) => api.post<GenerateResult>('/planner/generate', body),
     'Could not generate a draft',
     { quietStatus: 409 },
+  )
+}
+
+/** Edit one block in place (status, notes, times, links). 409s (overlap, running session) toast. */
+export function useUpdateBlock() {
+  return usePlannerMutation(
+    ({ id, body }: { id: number; body: BlockUpdate }) =>
+      api.patch<BlockOut>(`/planner/blocks/${id}`, body),
+    'Could not update the block',
+  )
+}
+
+/** Copy a block to another day and mark the original moved. */
+export function useMoveBlock() {
+  return usePlannerMutation(
+    ({ id, body }: { id: number; body: BlockMove }) =>
+      api.post<MoveResult>(`/planner/blocks/${id}/move`, body),
+    'Could not move the block',
+  )
+}
+
+export function useCarryOver() {
+  return usePlannerMutation(
+    (body: CarryOverRequest) => api.post<CarryOverResult>('/planner/day/carry-over', body),
+    'Could not carry over the day',
   )
 }
