@@ -130,3 +130,187 @@ def test_stats_tools(tools: TestClient) -> None:
         call("get_stats_history", attribute_key="nope")
     with pytest.raises(ToolError, match="attribute_key is required"):
         call("get_stats_history", attribute_key="  ")
+
+
+# --- day plans ---------------------------------------------------------------------------
+
+FAR = "2026-12-01"
+
+
+def _block(start: str, end: str, title: str, **extra: Any) -> dict[str, Any]:
+    return {"start": start, "end": end, "title": title, **extra}
+
+
+def test_day_plan_tools(tools: TestClient) -> None:
+    """set_day_plan is idempotent (one plan per date, revision bumps), blocks map titles/kinds,
+    links resolve, update/move/carry_over work and a stale revision is refused with the plan."""
+    empty = call("get_day_plan", date=FAR)
+    assert empty["exists"] is False and empty["blocks"] == [] and empty["date"] == FAR
+    assert empty["coverage"]["due_items_total"] == 0 and empty["window"]["from_plan"] is False
+
+    first = call(
+        "set_day_plan",
+        date=FAR,
+        summary="ML day",
+        work_window_start="09:30",
+        hard_stop="20:30",
+        deferred_notes="covariance later",
+        blocks=[
+            _block("09:30", "10:30", "ML rebuild", area="Code", topic_slugs=["ml-training-loop"]),
+            _block("10:30", "11:00", "lunch", kind="meal"),
+            _block("11:00", "12:00", "Bayes drill", kind="review", area="Prob", mode="review"),
+            _block("21:00", "21:30", "late extra", kind="study", area="Code", optional=True),
+        ],
+    )
+    assert first["exists"] is True and first["revision"] == 1 and first["source"] == "chat"
+    assert first["work_window_start"] == "09:30" and first["hard_stop"] == "20:30"
+    assert first["deferred_notes"] == "covariance later"
+    kinds = [(b["start"], b["kind"], b["track_key"]) for b in first["blocks"]]
+    assert kinds == [
+        ("09:30", "study", "ml_pipelines"),  # Code + an ml- topic → ML track
+        ("10:30", "meal", None),
+        ("11:00", "review", "probability"),
+        ("21:00", "study", "leetcode"),
+    ]
+    ml = first["blocks"][0]
+    assert ml["topics"] == [
+        {"slug": "ml-training-loop", "name": "ML: Training loop", "area": "Code", "level": 0}
+    ]
+    assert any("hard stop" in w for w in first["warnings"])
+    assert first["blocks"][3]["after_hard_stop"] is True and first["blocks"][3]["optional"]
+
+    # same date again: still one plan, planned blocks replaced, revision bumped
+    second = call("set_day_plan", date=FAR, blocks=[_block("09:00", "10:00", "Only", area="Code")])
+    assert second["revision"] == 2 and [b["title"] for b in second["blocks"]] == ["Only"]
+    assert second["summary"] == "ML day"  # header kept when not given
+    assert len(tools.get(f"/api/planner/plan?day_key={FAR}").json()["blocks"]) == 1
+
+    with pytest.raises(ToolError, match="revision") as err:
+        call("set_day_plan", date=FAR, expected_revision=1, blocks=[_block("09:00", "10:00", "X")])
+    assert "Current plan" in str(err.value) and "Only" in str(err.value)
+    assert call("get_day_plan", date=FAR)["revision"] == 2  # nothing written
+
+    for bad, match in (
+        ([_block("10:00", "09:00", "X")], "422"),
+        ([_block("9am", "10:00", "X")], "HH:MM"),
+        ([_block("09:00", "10:00", "X", topic_slugs=["nope"])], "nope"),
+        ([_block("09:00", "10:00", "X", attempt_ids=[999])], "999"),
+        ([_block("09:00", "10:00", "X"), _block("09:30", "10:30", "Y")], "overlap"),
+    ):
+        with pytest.raises(ToolError, match=match):
+            call("set_day_plan", date=FAR, blocks=bad)
+    with pytest.raises(ToolError, match="blocks must not be empty"):
+        call("set_day_plan", date=FAR, blocks=[])
+    with pytest.raises(ToolError, match="60 days"):
+        call("set_day_plan", date="2020-01-01", blocks=[_block("09:00", "10:00", "X")])
+
+    only = second["blocks"][0]
+    done = call("update_block", block_id=only["block_id"], status="done", status_note="ok")
+    assert done["status"] == "done" and done["actual_end"] and done["status_note"] == "ok"
+    undone = call("update_block", block_id=only["block_id"], status="planned")
+    assert undone["status"] == "planned" and undone["actual_end"] is None
+    with pytest.raises(ToolError, match="nothing to update"):
+        call("update_block", block_id=only["block_id"])
+    renamed = call("update_block", block_id=only["block_id"], title="Renamed", end="10:30")
+    assert renamed["title"] == "Renamed" and renamed["end"] == "10:30"
+
+    # replace keeps a done block and refuses an overlap with it
+    call("update_block", block_id=only["block_id"], status="done")
+    with pytest.raises(ToolError, match="Renamed"):
+        call("set_day_plan", date=FAR, blocks=[_block("09:15", "09:45", "Clash")])
+    kept = call("set_day_plan", date=FAR, blocks=[_block("11:00", "12:00", "After", area="Prob")])
+    assert [(b["title"], b["status"]) for b in kept["blocks"]] == [
+        ("Renamed", "done"),
+        ("After", "planned"),
+    ]
+
+    after = kept["blocks"][1]
+    moved = call("move_block", block_id=after["block_id"], to_date="2026-12-02")
+    assert moved["original"]["status"] == "moved" and moved["moved_to"]["start"] == "11:00"
+    target = call("get_day_plan", date="2026-12-02")
+    assert target["source"] == "carryover" and [b["title"] for b in target["blocks"]] == ["After"]
+
+    call(
+        "set_day_plan",
+        date="2026-12-03",
+        blocks=[
+            _block("09:00", "10:00", "Work", area="Code"),
+            _block("10:00", "10:30", "break", kind="break"),
+        ],
+    )
+    carried = call("carry_over", from_date="2026-12-03", to_date="2026-12-04")
+    assert [m["original"]["title"] for m in carried["moved"]] == ["Work"]  # the break stays
+    assert carried["unmoved"] == []
+    assert [b["kind"] for b in call("get_day_plan", date="2026-12-03")["blocks"]] == [
+        "study",
+        "break",
+    ]
+
+
+def test_start_session_links_block_and_suggests(tools: TestClient) -> None:
+    today = tools.get("/api/health").json()["day_key"]
+    # 04:00–03:59 covers the whole logical day (ends before the rollover), so it is "current" now.
+    plan = call(
+        "set_day_plan",
+        date=today,
+        blocks=[_block("04:00", "03:59", "All day", area="Prob", attempt_ids=[])],
+    )
+    block = plan["blocks"][0]
+    assert plan["current_block"]["block_id"] == block["block_id"]
+
+    free = call("start_session", mode="learn", goal="no block")
+    assert free["block_id"] is None
+    assert free["suggested_block"]["block_id"] == block["block_id"]
+    assert call("get_day_plan", date=today)["blocks"][0]["status"] == "planned"  # not linked
+    call("end_session", gains="g", habits_observed="h", next_session_plan=[])
+
+    with pytest.raises(ToolError, match="404"):
+        call("start_session", mode="learn", goal="x", block_id=99999)
+    linked = call("start_session", mode="learn", goal="on block", block_id=block["block_id"])
+    assert linked["block_id"] == block["block_id"] and "suggested_block" not in linked
+    view = call("get_day_plan", date=today)
+    assert view["blocks"][0]["status"] == "active" and view["blocks"][0]["actual_start"]
+    assert view["blocks"][0]["tutor_sessions"][0]["tutor_session_id"] == linked["tutor_session_id"]
+    call("log_attempt", **ATTEMPT)
+    ended = call(
+        "end_session", gains="g", habits_observed="h", next_session_plan=[], block_status="partial"
+    )
+    assert ended["block_id"] == block["block_id"]
+    after = call("get_day_plan", date=today)["blocks"][0]
+    assert after["status"] == "partial" and after["actual_end"]
+    # a partial block can be resumed; a done one cannot
+    again = call("start_session", mode="learn", goal="again", block_id=block["block_id"])
+    assert call("get_day_plan", date=today)["blocks"][0]["status"] == "active"
+    call("end_session", gains="g", habits_observed="h", next_session_plan=[])
+    assert call("get_day_plan", date=today)["blocks"][0]["status"] == "done"
+    assert again["tutor_session_id"] != linked["tutor_session_id"]
+    with pytest.raises(ToolError, match="is done"):
+        call("start_session", mode="learn", goal="again", block_id=block["block_id"])
+
+
+def test_delete_session_tool(tools: TestClient) -> None:
+    empty = call("start_session", mode="review", goal="Planning only")
+    call("end_session", gains="", habits_observed="", next_session_plan=["09:00 plan"])
+    assert call("delete_session", tutor_session_id=empty["tutor_session_id"]) == {
+        "deleted": True,
+        "tutor_session_id": empty["tutor_session_id"],
+    }
+    with pytest.raises(ToolError, match="404"):
+        call("delete_session", tutor_session_id=empty["tutor_session_id"])
+
+    full = call("start_session", mode="drill_prob", goal="g")
+    call("log_attempt", **ATTEMPT)
+    call("end_session", gains="g", habits_observed="h", next_session_plan=[])
+    with pytest.raises(ToolError, match="cannot be deleted"):
+        call("delete_session", tutor_session_id=full["tutor_session_id"])
+
+
+def test_tool_count_and_docstrings() -> None:
+    tools_ = {t.name: t for t in asyncio.run(mcp_server.server.list_tools())}
+    assert len(tools_) == 23
+    assert "Do NOT create a tutoring session to store a plan" in (
+        tools_["set_day_plan"].description or ""
+    )
+    assert "set_day_plan" in (tools_["end_session"].description or "")
+    props = tools_["set_day_plan"].input_schema["properties"]
+    assert props["blocks"]["items"]["$ref"].endswith("PlanBlock")

@@ -164,7 +164,7 @@ Interview deadlines were **not** duplicated: `add_deadline` writes to the existi
    port 8399, launches the MCP server over stdio, starts a session, logs two attempts, ends it and prints
    `get_mastery`. Nothing is written to the real database. (`--live` runs it against the real app.)
 3. Open (or restart) Claude Desktop → Settings → Developer: "focusos" should be listed as running. In a new chat
-   the tools icon shows 17 tools; ask "list my tutor topics" to see `list_topics` fire.
+   the tools icon shows 23 tools; ask "list my tutor topics" to see `list_topics` fire.
 4. Logs: Claude Desktop → Settings → Developer → Open Logs Folder → `mcp-server-focusos.log` (the server
    logs to stderr only; stdout is the protocol).
 
@@ -172,9 +172,10 @@ Interview deadlines were **not** duplicated: `add_deadline` writes to the existi
 
 | tool | arguments | returns |
 |---|---|---|
-| `start_session` | `mode`, `goal` | `{tutor_session_id, mode, goal, started_at}` |
+| `start_session` | `mode`, `goal`, `block_id?` (a planned block from `get_day_plan`; links the session and puts the block in progress) | `{tutor_session_id, mode, goal, started_at, block_id, suggested_block?}` — without `block_id`, `suggested_block` is today's study/review block covering now (not linked automatically) |
 | `log_attempt` | `area`, `topic`, `item`, `result`, `hint_rung`, `target_seconds`, `tutor_session_id?` (default: the open session), `time_seconds?`, `is_variant_of?`, `error_tags?[]`, `notes?` | `{attempt_id, tutor_session_id, next_due, interval_days, area, topic, question_id}` |
-| `end_session` | `gains`, `habits_observed`, `next_session_plan[]`, `tutor_session_id?` (default: the open session) | summary: `attempts, score (0–1), avg_hint_rung, pct_on_target, by_result, error_tag_counts, topics, duration_minutes` + the session fields |
+| `end_session` | `gains`, `habits_observed`, `next_session_plan[]` (tutoring notes for next time — **not** a day plan), `tutor_session_id?` (default: the open session), `block_status?` (`done` default / `partial` / `skipped` for the linked block) | summary: `attempts, score (0–1), avg_hint_rung, pct_on_target, by_result, error_tag_counts, topics, duration_minutes` + the session fields |
+| `delete_session` | `tutor_session_id` | `{deleted, tutor_session_id}`; only for sessions with **no attempts** (empty planning-only sessions), 409 otherwise |
 | `get_mastery` | — | `[{area, topic, slug, level, label, last_seen, next_due, notes}]` |
 | `update_mastery` | `area`, `topic`, `level`, `notes?` | the updated row |
 | `get_due_items` | `as_of_date?` (default today) | `[{attempt_id, session_id, area, topic, item, result, hint_rung, error_tags, notes, next_due, days_overdue, is_variant_of, interval_days}]`, oldest first |
@@ -186,6 +187,11 @@ Interview deadlines were **not** duplicated: `add_deadline` writes to the existi
 | `get_stats` | — | Tony's attribute radar: `{computed_at, day_key, attributes: [{attribute_key, name, score (0–100 or null = no data), confidence (0–1), basis}], strengths, weaknesses}` |
 | `save_stats_snapshot` | `label?`, `note?` | the saved snapshot `{snapshot_id, taken_at, day_key, label, trigger, values[]}`; use it at the end of a study day |
 | `get_stats_history` | `attribute_key` | `{attribute_key, name, points: [{day_key, taken_at, label, trigger, score, confidence}] (oldest first), current}` |
+| `set_day_plan` | `date`, `blocks[]` (`{start, end, title, kind?, area?, mode?, notes?, optional?, priority?, topic_slugs?, attempt_ids?, track_key?}`), `summary?`, `work_window_start?`, `hard_stop?`, `deferred_notes?`, `expected_revision?` | **the way to plan a day** (never a session). One plan per date; idempotent: re-calling replaces the still-`planned` blocks and keeps in-progress/done/partial/skipped/moved ones (overlap with an in-progress or finished block → error listing the conflicts); stale `expected_revision` → error carrying the current plan. Returns the plan as `get_day_plan` does, plus `warnings` (outside the window / after the hard stop / an attempt in two blocks) |
+| `get_day_plan` | `date?` (default today) | `{date, exists, is_today, revision, status, source, summary, work_window_start, hard_stop, deferred_notes, window, current_block, blocks: [{block_id, start, end, title, kind, area, mode, status, status_note, optional, priority, track_key, notes, topics (with mastery level), items (due/covered), tutor_sessions, actual_start, actual_end, …}], coverage: {due_items_total, scheduled, covered, unscheduled[]}, totals: {planned_minutes, done_minutes, by_area, by_kind}}`; `exists: false` + the due items when there is no plan |
+| `update_block` | `block_id`, `status?` (`planned`/`done`/`partial`/`skipped`), `status_note?`, `notes?`, `start?`, `end?`, `title?`, `optional?`, `priority?`, `topic_slugs?`, `attempt_ids?` | the block; done/partial/skipped fill `actual_end`; `planned` undoes. Use `start_session(block_id=…)` to put a block in progress |
+| `move_block` | `block_id`, `to_date`, `start?`, `end?` | `{original (now moved), moved_to}`; the copy keeps notes/topics/items; without a time it takes its own slot if free, else the first free slot in the target window; breaks/meals never move |
+| `carry_over` | `from_date`, `to_date` | `{moved[], unmoved[{block, reason}]}` for every planned/partial work block of `from_date` |
 
 Enum arguments are typed as literals in the tool schema, so the valid values are visible to the tutor;
 invalid values are rejected with a message listing them.
