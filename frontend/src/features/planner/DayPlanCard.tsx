@@ -1,5 +1,5 @@
 import { Fragment, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Button, Card, Input, MathText, useToast } from '@/components/ui'
 import { useCurrentSession } from '@/features/focus'
 import { useHealth } from '@/features/settings'
@@ -32,7 +32,12 @@ const NAV = 'px-2 py-0.5 text-xs'
 export function DayPlanCard() {
   const health = useHealth()
   const today = health.data?.day_key ?? todayKey()
-  const [picked, setPicked] = useState<string | null>(null)
+  // `/?day=YYYY-MM-DD` opens the card on that day (deep link from the planner or a chat).
+  const [params] = useSearchParams()
+  const [picked, setPicked] = useState<string | null>(() => {
+    const fromUrl = params.get('day')
+    return fromUrl && /^\d{4}-\d{2}-\d{2}$/.test(fromUrl) ? fromUrl : null
+  })
   const dayKey = picked ?? today
   const isServerToday = dayKey === today
   const view = useDayView(dayKey)
