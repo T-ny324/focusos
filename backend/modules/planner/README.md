@@ -285,7 +285,9 @@ HH:MM–HH:MM title (status)'>"}`. Other 409s keep a plain string detail.
   `plan_window`), 5-minute steps, not overlapping live blocks, and — when the target is today — not
   before now; none → 409 "no free slot". The original: `planned` → `moved` + `moved_to_block_id`;
   `partial` → stays `partial` (its done half counts) with `moved_to_block_id` and `status_note`
-  "remainder moved to <day>". Both plans `revision += 1`.
+  "remainder moved to <day>"; **its copy is sized to the remainder** (planned − `actual_minutes`),
+  and a partial block with less than 5 minutes left is not moved ("nothing to carry over").
+  Both plans `revision += 1`.
 - **carry_over (`POST /day/carry-over`)**: `move_block` for every `planned`/`partial` work-kind
   block of `from_day_key`, in plan order; blocks that cannot be placed are returned in `unmoved`
   with the reason, the rest in `moved`. 404 without a source plan; 422 when the days are equal.
@@ -299,7 +301,21 @@ HH:MM–HH:MM title (status)'>"}`. Other 409s keep a plain string detail.
 - **next_block / `s`**: only work-kind blocks (those with a track) are candidates; a planned break
   or meal is never "the next block". `start_block` on a trackless block → 409.
 - **save_plan** (the editor): unchanged semantics; accepts the new fields, derives tracks by the
-  track rule, preserves links when `topic_slugs`/`attempt_ids` are null, `revision += 1`.
+  track rule, preserves links when `topic_slugs`/`attempt_ids` are null, `revision += 1`;
+  `PlanSave.expected_revision` (the editor sends the plan's `revision`) → 409 `revision_mismatch`
+  when stale, so an editor save never silently overwrites a chat's plan.
+- **Carried-over copies are never lost.** Whenever a `planned` block is dropped — by `set_day`
+  (re-planning the target day), by the editor's `save_plan`, or by `delete_plan` — and that block is
+  the `moved_to_block_id` of a source block, the source gets its work back: a `moved` source becomes
+  `planned` again, a `partial` source loses its link and "remainder moved" note. `set_day` reports
+  this in `warnings`. `carry_over` skips blocks that already have a link, so it never duplicates.
+- **completion_stats** counts work-kind blocks only (breaks/meals are not commitments) and keeps
+  `moved` blocks in the denominator — they were planned for that day and not done on it — reporting
+  them as `moved`. A day with 1 of 6 blocks done and 5 carried over is 1/6, not 100 %.
+- **coverage never shrinks as work gets done**: a linked item that was re-logged in a linked tutor
+  session is superseded and drops out of `due_items()`, so it is counted back into
+  `due_items_total` and `scheduled` (and in `covered`).
+- `set_day`: `summary` / `deferred_notes` given as `""` clear the stored value; `None` keeps it.
 - **Plans don't change mastery**: only attempts and sessions do. Nothing here writes to tutor.
 - **export_day(day_key) → list[CalendarEvent]**: one event per work-kind block (local start/end as
   aware datetimes, `uid=f"focusos-block-{id}"`). Seam for Google/iCal sync; nothing calls it yet
@@ -312,7 +328,7 @@ HH:MM–HH:MM title (status)'>"}`. Other 409s keep a plain string detail.
 - `_reconcile` leaves an `active` block without `session_id` alone (it was activated by a tutor
   session); the old "vanished session → planned" heal only applies to blocks with a focus session.
 - `moved` counts as terminal for the plan status (a plan whose blocks are all done/partial/skipped/moved
-  is `closed`). `completion_stats` ignores non-work kinds and `moved` blocks.
+  is `closed`). `completion_stats` ignores non-work kinds; `moved` blocks count as not done (see Rules).
 - A `partial` block that already has `moved_to_block_id` is not moved again (409; skipped silently by
   `carry_over`). Moves/carry-overs that create the target plan publish `PlanCreated`.
 - `topic_slugs` on `BlockOut` are bare slugs (`"hashing"`); the area is on `DayBlockOut.topics`.

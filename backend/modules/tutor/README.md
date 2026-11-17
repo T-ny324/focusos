@@ -35,7 +35,7 @@ All datetimes in responses are Europe/London-aware (`+00:00` / `+01:00`).
 | GET | `/sessions?n=5` | `list[SessionOut]`, newest first |
 | GET | `/sessions/{id}` | `SessionOut`; 404 |
 | POST | `/sessions/{id}/end` | `{gains?, habits_observed?, next_session_plan=[], block_status?}` -> `SessionOut`; 409 ended |
-| DELETE | `/sessions/{id}` | 204; 404 unknown; **409 when the session has attempts** (only empty "planning only" sessions can go) |
+| DELETE | `/sessions/{id}` | 204; 404 unknown; **409 when the session has attempts** (only empty "planning only" sessions can go) or when it is still open and linked to a planner block (end it first so the block is closed) |
 | POST | `/attempts` | `AttemptCreate` -> `AttemptOut` 201 |
 | GET | `/attempts/due?as_of=` | `list[DueItemOut]` |
 | GET | `/mastery` | `list[MasteryOut]` (active topics) |

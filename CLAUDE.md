@@ -173,6 +173,17 @@ another module; they list such needs under "Needs from integration".
   `set_day_plan`, `get_day_plan`, `update_block`, `move_block`, `carry_over`, `delete_session` (empty sessions
   only); `start_session(block_id)` / `end_session(block_status)`; 23 tools in total.
   `scripts/import_day_plan_20261117.py` imported session #13's plan as 2026-11-17 and deleted sessions #12/#13.
+- 2026-11-17 **Day plans review fixes.** Dropping a carried-over copy (re-plan via `set_day`, editor save, delete
+  plan) restores its source (`moved` → `planned`; a `partial` source loses its link) so carried work never
+  vanishes. Coverage counts covered (superseded) items back into the totals. The Today card offers a one-tap
+  carry-over on past days (to today) and a "yesterday has N unfinished" prompt on today. `completion_stats`
+  keeps `moved` blocks as not done and reports `moved`. A partial block's copy is sized to its remainder (< 5 min
+  left → not carried). `update_block`: `active` → `planned` allowed without a focus session; undo refused once
+  the remainder was carried over; `actual_start` is never invented on a manual "done". The editor sends
+  `expected_revision` and gets a 409 toast when the plan changed elsewhere (`toastError` shows structured 409
+  messages). Deleting an open tutor session linked to a block is refused. `set_day_plan`'s docstring now says
+  work blocks need `area` or `track_key`, that it replaces UI-edited and carried-over planned blocks, and that
+  `""` clears summary/deferred notes.
 - 2026-10-26 **SQLAlchemy 2.0 + Pydantic v2, not SQLModel** — strict mypy support and no lag behind Pydantic.
 - 2026-10-26 **Python 3.12 via uv-managed interpreter** (system has 3.13/3.14 only); `uv` installed via Homebrew.
 - 2026-10-26 **Extra `braingym` module** so `tracks` stays about curricula/projects.

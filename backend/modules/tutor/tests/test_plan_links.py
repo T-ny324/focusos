@@ -82,12 +82,20 @@ def test_delete_session_only_when_empty(svc: TutorService) -> None:
     assert len(svc.recent_sessions(10)) == 1
 
 
-def test_delete_open_empty_session_is_allowed(svc: TutorService) -> None:
-    """An open planning-only session can be removed too (nothing was logged into it)."""
+def test_delete_open_empty_session_is_allowed_unless_linked(svc: TutorService) -> None:
+    """An open planning-only session can be removed (nothing was logged into it) — unless it is
+    linked to a planner block, which would stay active forever: end it first."""
     sid = svc.start_session(TutorSessionMode.REVIEW, "oops").id
     svc.delete_session(sid)
     with pytest.raises(SessionStateError, match="no tutor session is open"):
         svc.end_session(None)
+    linked = svc.start_session(TutorSessionMode.REVIEW, "on a block", plan_block_id=7).id
+    with pytest.raises(SessionStateError, match="linked to planner block 7"):
+        svc.delete_session(linked)
+    svc.end_session(linked)
+    svc.delete_session(linked)
+    with pytest.raises(SessionNotFoundError):
+        svc.get_session(linked)
 
 
 def test_attempts_by_ids(svc: TutorService) -> None:

@@ -438,7 +438,7 @@ def test_update_block_done_fills_actual_end_and_publishes(
     out = svc.update_block(block_id, _patch(status="done", status_note="went well"))
     assert out.status == BlockStatus.DONE and out.status_note == "went well"
     assert out.actual_end == MONDAY_10
-    assert out.actual_start == datetime(2026, 10, 26, 9, 0, tzinfo=UTC)
+    assert out.actual_start is None  # never invented: only a session sets it
     assert out.actual_minutes is None  # never assumed
     completed = _events(BlockCompleted)
     assert len(completed) == 1 and completed[0].partial is False
@@ -622,8 +622,13 @@ def test_carry_over_places_in_first_free_slot_and_reports_unmoved(
     placed = {m.original.action: m.moved_to for m in result.moved}
     assert set(placed) == {"planned", "partial", "too long for the gap"}
     assert (placed["planned"].start_time, placed["planned"].end_time) == (time(12, 0), time(13, 0))
-    assert placed["partial"].start_time == time(14, 30)
-    assert placed["too long for the gap"].start_time == time(15, 30)
+    # the partial block (60 planned, 20 worked) carries its 40-minute remainder only
+    assert (placed["partial"].start_time, placed["partial"].end_time) == (
+        time(14, 30),
+        time(15, 10),
+    )
+    assert placed["partial"].planned_minutes == 40
+    assert placed["too long for the gap"].start_time == time(15, 10)
     assert result.unmoved == []
     assert result.plan is not None and result.plan.id == svc.day_view(DAY).plan_id
     after = svc.day_view(yesterday)
@@ -763,7 +768,131 @@ def test_plan_status_closed_counts_moved_blocks(svc: PlannerService) -> None:
     svc.update_block(view.blocks[0].id, _patch(status="done"))
     svc.move_block(view.blocks[1].id, schemas.BlockMove(to_day_key=TOMORROW))
     assert svc.day_view(DAY).status.value == "closed"  # type: ignore[union-attr]
-    assert svc.completion_stats(DAY, DAY).planned == 1  # moved blocks are not counted
+    stats = svc.completion_stats(DAY, DAY)
+    # a carried-over block was planned for this day and not done on it: it counts against it
+    assert (stats.planned, stats.done, stats.moved, stats.completion_rate) == (2, 1, 1, 0.5)
+
+
+# --- reviewer fixes (2026-11-17) ---------------------------------------------------------------
+
+
+def test_replanning_the_target_day_restores_carried_over_sources(svc: PlannerService) -> None:
+    """set_day drops planned blocks; a dropped carried-over copy gives its source back."""
+    src = set_day(svc, dblock("09:00", "10:00", "carry me"), day="2026-10-25")
+    moved = svc.move_block(src.blocks[0].id, schemas.BlockMove(to_day_key=DAY))
+    assert moved.original.status == BlockStatus.MOVED
+    view = set_day(svc, dblock("13:00", "14:00", "fresh plan"))
+    assert [b.action for b in view.blocks] == ["fresh plan"]
+    assert any("carried over here" in w for w in view.warnings)
+    restored = svc.get_block(src.blocks[0].id)
+    assert restored.status == BlockStatus.PLANNED and restored.moved_to_block_id is None
+
+
+def test_editor_save_and_delete_plan_restore_carried_over_sources(
+    svc: PlannerService, seeded: Session
+) -> None:
+    src = set_day(
+        svc,
+        dblock("09:00", "10:00", "planned one"),
+        dblock("10:00", "11:00", "half"),
+        day="2026-10-25",
+    )
+    planned_id, partial_id = _ids(src)
+    _force(seeded, partial_id, BlockStatus.PARTIAL, actual_minutes=30)
+    svc.move_block(planned_id, schemas.BlockMove(to_day_key=DAY))
+    svc.move_block(partial_id, schemas.BlockMove(to_day_key=DAY))
+    assert svc.get_block(partial_id).status_note == f"remainder moved to {DAY}"
+    # the editor saves the target day without the copies
+    save(svc, block("15:00", "16:00"), day_key=DAY)
+    assert svc.get_block(planned_id).status == BlockStatus.PLANNED
+    half = svc.get_block(partial_id)
+    assert half.status == BlockStatus.PARTIAL and half.moved_to_block_id is None
+    assert half.status_note is None and half.actual_minutes == 30
+    # and deleting a day with carried-over copies does the same
+    svc.move_block(planned_id, schemas.BlockMove(to_day_key=TOMORROW))
+    assert svc.get_block(planned_id).status == BlockStatus.MOVED
+    svc.delete_plan(TOMORROW)
+    assert svc.get_block(planned_id).status == BlockStatus.PLANNED
+
+
+def test_coverage_keeps_covered_items_in_the_totals(
+    svc: PlannerService, tutor: TutorService
+) -> None:
+    a = log_due_item(tutor, "A")
+    b = log_due_item(tutor, "B")
+    view = set_day(svc, dblock("09:00", "10:00", "reviews", attempt_ids=[a, b]))
+    block_id = view.blocks[0].id
+    assert (view.coverage.due_items_total, view.coverage.scheduled, view.coverage.covered) == (
+        2,
+        2,
+        0,
+    )
+    sid = tutor.start_session(TutorSessionMode.REVIEW, "r", plan_block_id=block_id).id
+    tutor.log_attempt(
+        AttemptCreate.model_validate(
+            {
+                "session_id": sid,
+                "area": "Prob",
+                "topic": "Expectation",
+                "item": "A",
+                "result": "correct",
+                "hint_rung": 0,
+                "target_seconds": 120,
+                "time_seconds": 60,
+            }
+        )
+    )
+    tutor.end_session(sid)
+    after = svc.day_view(DAY)
+    # A is superseded (no longer "due") but it was covered today: the totals must not shrink
+    assert (after.coverage.due_items_total, after.coverage.scheduled, after.coverage.covered) == (
+        2,
+        2,
+        1,
+    )
+    assert [i.covered for i in after.blocks[0].items] == [True, False]
+
+
+def test_undo_rules(svc: PlannerService, seeded: Session) -> None:
+    """active → planned is allowed without a focus session; undo after a carry-over is not."""
+    view = set_day(svc, dblock("09:00", "10:00", "a"), dblock("10:00", "11:00", "b"))
+    a_id, b_id = _ids(view)
+    on_tutor_session_started(TutorSessionStarted(session_id=1, day_key=DAY, plan_block_id=a_id))
+    seeded.expire_all()
+    assert svc.get_block(a_id).status == BlockStatus.ACTIVE
+    back = svc.update_block(a_id, _patch(status="planned"))
+    assert back.status == BlockStatus.PLANNED and back.actual_start is None
+
+    _force(seeded, b_id, BlockStatus.PARTIAL, actual_minutes=15)
+    svc.move_block(b_id, schemas.BlockMove(to_day_key=TOMORROW))
+    with pytest.raises(BlockStateError, match="carried over"):
+        svc.update_block(b_id, _patch(status="planned"))
+
+
+def test_partial_with_nothing_left_is_not_carried(svc: PlannerService, seeded: Session) -> None:
+    block_id = _one(svc)
+    _force(seeded, block_id, BlockStatus.PARTIAL, actual_minutes=58)  # of 60 planned
+    with pytest.raises(BlockStateError, match="nothing to carry over"):
+        svc.move_block(block_id, schemas.BlockMove(to_day_key=TOMORROW))
+    result = svc.carry_over(schemas.CarryOverRequest(from_day_key=DAY, to_day_key=TOMORROW))
+    assert result.moved == [] and "nothing to carry over" in result.unmoved[0].reason
+
+
+def test_editor_save_checks_expected_revision(svc: PlannerService) -> None:
+    out = save(svc, block("09:00", "10:00"))
+    assert out.revision == 1
+    with pytest.raises(RevisionConflictError, match="revision 1, not 0"):
+        save(svc, block("09:00", "10:00"), expected_revision=0)
+    assert save(svc, block("09:00", "10:30"), expected_revision=1).revision == 2
+
+
+def test_set_day_empty_string_clears_summary_and_deferred(svc: PlannerService) -> None:
+    first = set_day(svc, dblock("09:00", "10:00"), summary="S", deferred_notes="D")
+    assert (first.summary, first.deferred_notes) == ("S", "D")
+    kept = set_day(svc, dblock("09:00", "10:00"))
+    assert (kept.summary, kept.deferred_notes) == ("S", "D")
+    cleared = set_day(svc, dblock("09:00", "10:00"), summary="", deferred_notes="  ")
+    assert (cleared.summary, cleared.deferred_notes) == (None, None)
 
 
 # --- export ----------------------------------------------------------------------------------

@@ -90,6 +90,8 @@ export interface PlanSave {
   blocks: BlockIn[]
   available_minutes?: number | null
   source?: PlanSource
+  /** 409 `revision_mismatch` when the plan changed since it was loaded. */
+  expected_revision?: number | null
   /** null keeps the stored value (the editor does not manage these). */
   summary?: string | null
   work_window_start?: string | null
@@ -134,6 +136,8 @@ export interface CompletionStats {
   done: number
   partial: number
   skipped: number
+  /** Carried over to another day; counted as not done on this one. */
+  moved: number
   completion_rate: number
   planned_minutes: number
   actual_minutes: number

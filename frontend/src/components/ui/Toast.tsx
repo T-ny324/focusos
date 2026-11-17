@@ -10,6 +10,15 @@ interface Toast {
 }
 let nextId = 1
 
+/** Structured API errors (`{error, message, …}`, e.g. a 409 revision_mismatch) carry a message. */
+function detailMessage(detail: unknown): string | null {
+  if (detail && typeof detail === 'object' && 'message' in detail) {
+    const m = (detail as { message: unknown }).message
+    return typeof m === 'string' ? m : null
+  }
+  return null
+}
+
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<Toast[]>([])
   const toast = useCallback((message: string, kind: Kind = 'info') => {
@@ -23,7 +32,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         err instanceof ApiError
           ? typeof err.detail === 'string'
             ? err.detail
-            : `${fallback} (${err.status})`
+            : (detailMessage(err.detail) ?? `${fallback} (${err.status})`)
           : err instanceof Error
             ? err.message
             : fallback

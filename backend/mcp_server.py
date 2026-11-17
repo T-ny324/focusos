@@ -569,8 +569,11 @@ class PlanBlock(BaseModel):
     )
     track_key: str | None = Field(
         default=None,
-        description="FocusOS track (probability, leetcode, ml_pipelines, wifi_scanner, …); "
-        "derived from area/kind when omitted",
+        description="FocusOS track key (probability, leetcode, ml_pipelines, wifi_scanner, "
+        "fpga, dsp_projects, applications, …). Work blocks (study/review/project/admin) need "
+        "one: omitted, it is derived from `area` (Prob/Stats → probability, Fin → brainteasers, "
+        "Code → leetcode, Code with an ml-* topic → ml_pipelines; admin → applications), so a "
+        "project block or a work block without an area must name it explicitly",
     )
 
 
@@ -699,15 +702,19 @@ def set_day_plan(
 ) -> dict[str, Any]:
     """Use this to plan a day. Do NOT create a tutoring session to store a plan. Writes the plan
     for `date` (YYYY-MM-DD) in one idempotent call: there is one plan per date; calling it again
-    replaces the blocks that are still `planned` and keeps blocks already in progress / done /
-    partial / skipped / moved (a new block overlapping an in-progress or finished block is an
-    error listing the conflicts). Pass `expected_revision` (from get_day_plan) to fail instead of
-    overwriting a plan another chat changed meanwhile. Each block: start, end (HH:MM), title,
-    kind, optional area/mode/notes/optional/priority/topic_slugs/attempt_ids/track_key. Rejected
-    as a whole on: bad times, end <= start, overlapping blocks, unknown topic slug or attempt id,
-    a date more than 60 days in the past. Accepted with `warnings` when a block lies outside
-    work_window_start–hard_stop or an attempt is in two blocks. `deferred_notes` records what
-    was deliberately left out and why. Returns the full plan as get_day_plan does."""
+    replaces EVERY block that is still `planned` — including ones Tony edited in the app or that
+    were carried over from another day (a dropped carried-over block goes back to its original
+    day, with a warning) — and keeps blocks already in progress / done / partial / skipped /
+    moved (a new block overlapping an in-progress or finished block is an error listing the
+    conflicts). Read get_day_plan first and pass its `revision` as `expected_revision` so you
+    never overwrite a plan another chat or Tony changed meanwhile. Each block: start, end
+    (HH:MM), title, kind, optional notes/optional/priority/topic_slugs/attempt_ids/mode; work
+    blocks (study/review/admin/project) need `area` or an explicit `track_key` (see PlanBlock).
+    Rejected as a whole on: bad times, end <= start, overlapping blocks, unknown topic slug or
+    attempt id, a work block whose track cannot be derived, a date more than 60 days in the
+    past. Accepted with `warnings` when a block lies outside work_window_start–hard_stop or an
+    attempt is in two blocks. `summary`/`deferred_notes`: omitted = keep, "" = clear.
+    Returns the full plan as get_day_plan does."""
     day = _day(date, "date")
     if not blocks:
         raise FocusOSError("blocks must not be empty (use update_block / move_block to edit)")

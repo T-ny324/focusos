@@ -10,7 +10,8 @@ import { CoveragePanel } from './CoveragePanel'
 import { DayBlockCard } from './DayBlockCard'
 import {
   carryOverSummary,
-  carryOverVisible,
+  carryOverTarget,
+  carryableBlocks,
   lateSuggestion,
   lateSuggestionText,
   nowMarkerIndex,
@@ -41,6 +42,8 @@ export function DayPlanCard() {
   const dayKey = picked ?? today
   const isServerToday = dayKey === today
   const view = useDayView(dayKey)
+  // Next-morning flow: when looking at today, yesterday's leftovers get a one-tap carry-over.
+  const yesterday = useDayView(shiftDayKey(today, -1), isServerToday)
   const tracks = useTracks(true)
   const session = useCurrentSession()
   const now = useNowHHMM()
@@ -87,16 +90,16 @@ export function DayPlanCard() {
       { id: block.id, body: { attempt_ids: [...block.attempt_ids, attemptId] } },
       { onSuccess: () => toast(`Added to ${block.action}`, 'ok') },
     )
-  const carryOver = () => {
-    const to = tomorrowKey(dayKey)
+  const carryOver = (from: string, to: string) =>
     carry.mutate(
-      { from_day_key: dayKey, to_day_key: to },
+      { from_day_key: from, to_day_key: to },
       {
         onSuccess: (r) =>
           toast(carryOverSummary(r.moved.length, r.unmoved.length, formatDayKey(to)), 'ok'),
       },
     )
-  }
+  const leftoverYesterday =
+    isServerToday && yesterday.data ? carryableBlocks(yesterday.data.blocks) : 0
 
   const header = (
     <div className="flex flex-wrap items-center gap-1.5 normal-case tracking-normal">
@@ -166,7 +169,7 @@ export function DayPlanCard() {
 
     const marker = clock ? nowMarkerIndex(v.blocks, clock) : -2
     const late = clock ? lateSuggestion(v, clock) : null
-    const showCarry = clock ? carryOverVisible(v, clock) : false
+    const carryTo = carryOverTarget(v, today, now)
     const tag = sourceTag(v.source)
     const actions = {
       sessionOpen: Boolean(session.data),
@@ -199,11 +202,34 @@ export function DayPlanCard() {
             <span>{totalsLine(v.totals)}</span>
           </p>
         </div>
-        {showCarry ? (
+        {carryTo ? (
           <div className="mb-2 flex items-center justify-between gap-3 rounded-md border border-warn/50 px-3 py-2 text-sm">
-            <span className="text-warn">The day is over and work remains.</span>
-            <Button variant="primary" className={NAV} disabled={busy} onClick={carryOver}>
-              Carry over unfinished to tomorrow
+            <span className="text-warn">
+              {v.is_today ? 'The day is over and work remains.' : 'Unfinished work remains.'}
+            </span>
+            <Button
+              variant="primary"
+              className={NAV}
+              disabled={busy}
+              onClick={() => carryOver(dayKey, carryTo.to)}
+            >
+              Carry over {carryTo.count} unfinished to{' '}
+              {carryTo.to === today ? 'today' : formatDayKey(carryTo.to)}
+            </Button>
+          </div>
+        ) : null}
+        {leftoverYesterday > 0 ? (
+          <div className="mb-2 flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2 text-sm">
+            <span className="text-muted">
+              Yesterday has {leftoverYesterday} unfinished block{leftoverYesterday === 1 ? '' : 's'}
+              .
+            </span>
+            <Button
+              className={NAV}
+              disabled={busy}
+              onClick={() => carryOver(shiftDayKey(today, -1), today)}
+            >
+              Carry over to today
             </Button>
           </div>
         ) : null}

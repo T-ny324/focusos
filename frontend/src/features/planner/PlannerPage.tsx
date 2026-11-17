@@ -62,8 +62,9 @@ function StatsCard({ stats }: { stats: CompletionStats | undefined }) {
             <span className="text-xs text-muted">completion (partial counts half)</span>
           </div>
           <div className="font-mono text-xs text-muted">
-            {stats.done} done · {stats.partial} partial · {stats.skipped} skipped of {stats.planned}{' '}
-            · {stats.actual_minutes} / {stats.planned_minutes} min
+            {stats.done} done · {stats.partial} partial · {stats.skipped} skipped
+            {stats.moved > 0 ? ` · ${stats.moved} carried over` : ''} of {stats.planned} ·{' '}
+            {stats.actual_minutes} / {stats.planned_minutes} min
           </div>
           {stats.top_skip_reasons.length > 0 ? (
             <div className="text-xs text-muted">

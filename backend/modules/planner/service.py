@@ -112,6 +112,8 @@ BLOCKING_KEPT_STATUSES: frozenset[BlockStatus] = frozenset(
     {BlockStatus.ACTIVE, BlockStatus.DONE, BlockStatus.PARTIAL}
 )
 SLOT_STEP_MINUTES = 5
+MIN_REMAINDER_MINUTES = 5
+"""A partial block with less than this left is not carried over (nothing worth moving)."""
 DEFAULT_WINDOW = (time(9, 0), time(23, 0))
 TRACK_BY_AREA: dict[TutorArea, str] = {
     TutorArea.PROB: "probability",
@@ -578,6 +580,35 @@ class PlannerService:
                 if attempt_id not in have_ids:
                     row.items.append(PlanBlockItem(attempt_id=attempt_id))
 
+    def _release_moved_sources(
+        self, dropped: list[PlanBlock], now: datetime, warnings: list[str] | None = None
+    ) -> None:
+        """Dropping a block that is the copy of a moved/carried-over block gives the source its
+        work back: a `moved` source becomes `planned` again, a `partial` source loses its
+        "remainder moved" link. Otherwise the carried work would vanish from both days."""
+        ids = [b.id for b in dropped if b.id is not None]
+        if not ids:
+            return
+        sources = list(
+            self.session.scalars(select(PlanBlock).where(PlanBlock.moved_to_block_id.in_(ids)))
+        )
+        for src in sources:
+            src.moved_to_block_id = None
+            if src.status == BlockStatus.MOVED:
+                src.status = BlockStatus.PLANNED
+            elif src.status == BlockStatus.PARTIAL and (src.status_note or "").startswith(
+                "remainder moved to "
+            ):
+                src.status_note = None
+            src.updated_at = now
+            _refresh_plan_status(src.plan)
+            _touch(src.plan, now)
+            if warnings is not None:
+                warnings.append(
+                    f"{_label(src.start_time, src.end_time, src.action)} on {src.plan.day_key} "
+                    "was carried over here; its copy was dropped, so it is planned there again"
+                )
+
     @staticmethod
     def _apply_fields(row: PlanBlock, item: schemas.BlockIn, *, is_new: bool) -> None:
         """Day-plan fields: a field the editor did not send keeps the stored value on an existing
@@ -608,6 +639,16 @@ class PlannerService:
         """Upsert the day's plan. Blocks are re-ordered by start_time. Publishes PlanCreated."""
         day = self._resolve_day(data.day_key)
         plan = self._plan_for_day(day)
+        if (
+            plan is not None
+            and data.expected_revision is not None
+            and data.expected_revision != plan.revision
+        ):
+            raise RevisionConflictError(
+                f"the plan for {day} is at revision {plan.revision}, not "
+                f"{data.expected_revision}: it changed since you loaded it",
+                self.day_view(day),
+            )
         existing = {} if plan is None else {b.id: b for b in plan.blocks}
         wanted_ids = {item.id for item in data.blocks if item.id is not None}
         unknown = wanted_ids - existing.keys()
@@ -653,9 +694,14 @@ class PlannerService:
                 setattr(plan, name, value)
         _touch(plan, now)
 
-        for row in list(plan.blocks):
-            if row.id not in wanted_ids and row.status in DROPPABLE_STATUSES:
-                plan.blocks.remove(row)
+        dropped = [
+            row
+            for row in plan.blocks
+            if row.id not in wanted_ids and row.status in DROPPABLE_STATUSES
+        ]
+        self._release_moved_sources(dropped, now)
+        for row in dropped:
+            plan.blocks.remove(row)
         for item, planned, track, link in zip(data.blocks, minutes, tracks, links, strict=True):
             is_new = item.id is None
             if is_new:
@@ -729,6 +775,7 @@ class PlannerService:
         self._reconcile(plan)
         if any(b.status == BlockStatus.ACTIVE for b in plan.blocks):
             raise BlockStateError("a block is active: finish its session before deleting the plan")
+        self._release_moved_sources(list(plan.blocks), now_utc())
         self.session.delete(plan)
         self.session.commit()
 
@@ -906,11 +953,9 @@ class PlannerService:
             .join(PlanBlock.plan)
             .where(Plan.day_key >= start_key, Plan.day_key <= end_key)
         )
-        blocks = [
-            b
-            for b in self.session.scalars(stmt).all()
-            if b.kind in WORK_BLOCK_KINDS and b.status != BlockStatus.MOVED
-        ]
+        # Work-kind blocks only (breaks/meals are not commitments). A `moved` block was planned
+        # for that day and not done on it, so it stays in the denominator and is reported.
+        blocks = [b for b in self.session.scalars(stmt).all() if b.kind in WORK_BLOCK_KINDS]
         by_status = Counter(b.status for b in blocks)
         done = by_status[BlockStatus.DONE]
         partial = by_status[BlockStatus.PARTIAL]
@@ -927,6 +972,7 @@ class PlannerService:
             done=done,
             partial=partial,
             skipped=by_status[BlockStatus.SKIPPED],
+            moved=by_status[BlockStatus.MOVED],
             completion_rate=round((done + 0.5 * partial) / planned, 4) if planned else 0.0,
             planned_minutes=sum(b.planned_minutes for b in blocks),
             actual_minutes=sum(
@@ -1068,13 +1114,18 @@ class PlannerService:
             self.session.add(plan)
         else:
             plan.source = data.source
-        for name in ("summary", "work_window_start", "hard_stop", "deferred_notes"):
+        for name in ("summary", "deferred_notes"):  # "" clears, None keeps
+            value = getattr(data, name)
+            if value is not None:
+                setattr(plan, name, value.strip() or None)
+        for name in ("work_window_start", "hard_stop"):
             value = getattr(data, name)
             if value is not None:
                 setattr(plan, name, value)
-        for row in list(plan.blocks):
-            if row.status == BlockStatus.PLANNED:
-                plan.blocks.remove(row)
+        dropped = [row for row in plan.blocks if row.status == BlockStatus.PLANNED]
+        self._release_moved_sources(dropped, now, warnings)
+        for row in dropped:
+            plan.blocks.remove(row)
         for item, span, track, link in zip(data.blocks, spans, tracks, links, strict=True):
             row = PlanBlock(
                 status=BlockStatus.PLANNED,
@@ -1226,9 +1277,12 @@ class PlannerService:
 
         linked = {i.attempt_id for b in rows for i in b.items}
         covered_ids = {i.attempt_id for b in rows for i in b.items if covered(i.attempt_id, b)}
+        due_ids = {d.attempt_id for d in due}
+        # A covered item is superseded, so `due_items()` no longer lists it: count it back into
+        # the day's total and its scheduled part, or the numbers would shrink as work gets done.
         coverage = schemas.Coverage(
-            due_items_total=len(due),
-            scheduled=sum(1 for d in due if d.attempt_id in linked),
+            due_items_total=len(due_ids | covered_ids),
+            scheduled=len((due_ids & linked) | covered_ids),
             covered=len(covered_ids),
             unscheduled=[
                 schemas.DueItemSummary(
@@ -1303,7 +1357,11 @@ class PlannerService:
 
         if target != current:
             if target == BlockStatus.PLANNED:
-                allowed = current in TERMINAL_STATUSES - {BlockStatus.MOVED}
+                # undo: done/partial/skipped, or an active block without a running focus
+                # session (e.g. its tutor session was deleted)
+                allowed = current in (TERMINAL_STATUSES - {BlockStatus.MOVED}) | {
+                    BlockStatus.ACTIVE
+                }
             else:
                 allowed = current in (BlockStatus.PLANNED, BlockStatus.ACTIVE, BlockStatus.PARTIAL)
             if not allowed:
@@ -1312,6 +1370,11 @@ class PlannerService:
                 )
             if current == BlockStatus.ACTIVE and self._focus_session_running(block):
                 raise BlockStateError(f"block {block_id} is active: finish its session first")
+            if target == BlockStatus.PLANNED and block.moved_to_block_id is not None:
+                raise BlockStateError(
+                    f"block {block_id}'s remainder was carried over (block "
+                    f"{block.moved_to_block_id}); undo or drop that copy instead"
+                )
 
         start = data.start_time or block.start_time
         end = data.end_time or block.end_time
@@ -1372,10 +1435,8 @@ class PlannerService:
                     )
                 )
             else:
+                # `actual_start` is never invented: it stays null unless a session set it.
                 block.actual_end = block.actual_end or now
-                block.actual_start = block.actual_start or min(
-                    self._planned_datetime(plan, block.start_time), block.actual_end
-                )
                 events.append(
                     BlockCompleted(
                         block_id=block.id,
@@ -1417,10 +1478,10 @@ class PlannerService:
         return _to_out(block)
 
     def _find_slot(
-        self, block: PlanBlock, target: Plan | None, source: Plan, to_day: DayKey
+        self, block: PlanBlock, target: Plan | None, source: Plan, to_day: DayKey, length: int
     ) -> tuple[time, time]:
-        """The block's own slot when free, else the first free slot of the same length."""
-        length = block.planned_minutes
+        """The block's own slot (for `length` minutes) when free, else the first free slot of
+        that length."""
         live = [_span(b) for b in (target.blocks if target else []) if b.status in LIVE_STATUSES]
         floor = 0
         if to_day == today_key():
@@ -1431,7 +1492,7 @@ class PlannerService:
 
         own = _logical_minute(block.start_time)
         if own >= floor and free(own):
-            return block.start_time, block.end_time
+            return block.start_time, _time_from_logical(own + length)
         window = self._window(target if target is not None else source)
         cursor = max(_logical_minute(window.start), floor)
         cursor = -(-cursor // SLOT_STEP_MINUTES) * SLOT_STEP_MINUTES
@@ -1467,6 +1528,15 @@ class PlannerService:
             raise BlockStateError(f"block {block.id} was already carried over")
         if (start is None) != (end is None):
             raise ValueError("start_time and end_time must be given together")
+        # A partial block carries only what is left of it (planned minus worked minutes).
+        remainder = block.planned_minutes
+        if block.status == BlockStatus.PARTIAL:
+            remainder = block.planned_minutes - (block.actual_minutes or 0)
+            if remainder < MIN_REMAINDER_MINUTES:
+                raise BlockStateError(
+                    f"block {block.id} already had its planned minutes worked "
+                    f"({block.actual_minutes or 0}/{block.planned_minutes}); nothing to carry over"
+                )
         target = self._plan_for_day(to_day)
         if start is not None and end is not None:
             first, last = _span_of(start, end)
@@ -1480,8 +1550,8 @@ class PlannerService:
                 raise OverlapError("block overlaps: " + "; ".join(clashes))
             new_start, new_end, minutes = start, end, last - first
         else:
-            new_start, new_end = self._find_slot(block, target, source, to_day)
-            minutes = block.planned_minutes
+            new_start, new_end = self._find_slot(block, target, source, to_day, remainder)
+            minutes = remainder
         if target is None:
             target = Plan(
                 day_key=to_day,

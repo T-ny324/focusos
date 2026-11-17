@@ -17,7 +17,9 @@ export function CoveragePanel({
   const { coverage } = view
   const targets = addItemTargets(view.blocks)
   const unscheduled = coverage.unscheduled
-  if (coverage.due_items_total === 0 && unscheduled.length === 0) return null
+  if (coverage.due_items_total === 0 && coverage.covered === 0 && unscheduled.length === 0) {
+    return null
+  }
 
   return (
     <div className="mt-3 border-t border-border pt-2 text-xs">

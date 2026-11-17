@@ -54,12 +54,13 @@ export function fetchDay(dayKey?: string): Promise<DayPlanView> {
 }
 
 /** The Today view's day plan. Re-polled every minute so `current_block_id` stays fresh. */
-export function useDayView(dayKey?: string) {
+export function useDayView(dayKey?: string, enabled = true) {
   return useQuery({
     queryKey: plannerKeys.day(dayKey),
     queryFn: () => fetchDay(dayKey),
     refetchInterval: 60_000,
     refetchOnWindowFocus: true,
+    enabled,
   })
 }
 

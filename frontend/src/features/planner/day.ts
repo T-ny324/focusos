@@ -215,7 +215,7 @@ export function minutesLabel(b: {
   return `${b.planned_minutes}m`
 }
 
-type ActionBlock = Pick<DayBlockOut, 'status' | 'kind' | 'track_key'>
+type ActionBlock = Pick<DayBlockOut, 'status' | 'kind' | 'track_key' | 'moved_to_block_id'>
 
 /** Start needs a planned block with a track (backend: trackless blocks are 409). */
 export function canStart(b: ActionBlock): boolean {
@@ -234,12 +234,40 @@ export function canSkip(b: ActionBlock): boolean {
   return b.status === 'planned'
 }
 
+/** Planned work blocks, and partial ones whose remainder has not been carried over yet. */
 export function canMove(b: ActionBlock): boolean {
-  return canStart(b)
+  const work = b.track_key !== null && isWorkKind(b.kind)
+  return (
+    work && (b.status === 'planned' || (b.status === 'partial' && b.moved_to_block_id === null))
+  )
 }
 
+/** Undo is refused by the backend once a partial block's remainder was carried over. */
 export function canUndo(b: ActionBlock): boolean {
+  if (b.moved_to_block_id !== null) return false
   return b.status === 'done' || b.status === 'partial' || b.status === 'skipped'
+}
+
+/**
+ * Where a one-tap carry-over of this day's leftovers should go: today after the cutoff →
+ * tomorrow; a past day with leftovers → today (the next-morning flow). Null = no banner.
+ */
+export function carryOverTarget(
+  view: Pick<DayPlanView, 'day_key' | 'is_today' | 'exists' | 'hard_stop' | 'window'> & {
+    blocks: Pick<DayBlockOut, 'kind' | 'status'>[]
+  },
+  today: string,
+  now: string,
+): { to: string; count: number } | null {
+  if (!view.exists) return null
+  const count = carryableBlocks(view.blocks)
+  if (count === 0) return null
+  if (view.is_today) {
+    return logicalMinutes(now) >= logicalMinutes(carryOverCutoff(view))
+      ? { to: tomorrowKey(view.day_key), count }
+      : null
+  }
+  return view.day_key < today ? { to: today, count } : null
 }
 
 /** Whether the block's slot is already over/greyed: after the hard stop or finished-but-moved. */

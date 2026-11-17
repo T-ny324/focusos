@@ -142,6 +142,7 @@ export function PlanEditor({ dayKey, plan, tracks, windowStart, presets }: PlanE
         blocks: rows.map(toBlockIn),
         available_minutes: available,
         source: 'manual',
+        expected_revision: plan?.revision ?? null,
       },
       {
         onSuccess: (saved) => {

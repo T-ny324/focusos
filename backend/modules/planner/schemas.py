@@ -131,6 +131,9 @@ class PlanSave(BaseModel):
     blocks: list[BlockIn]
     available_minutes: int | None = None
     source: PlanSource = PlanSource.MANUAL
+    expected_revision: int | None = Field(
+        default=None, description="409 revision_mismatch when it is not the plan's revision"
+    )
     # None keeps the stored value (the editor does not manage these).
     summary: str | None = Field(default=None, max_length=SUMMARY_MAX)
     work_window_start: time | None = None
@@ -177,6 +180,7 @@ class CompletionStats(BaseModel):
     done: int
     partial: int
     skipped: int
+    moved: int = Field(default=0, description="Carried over to another day (counted as not done)")
     completion_rate: float
     planned_minutes: int
     actual_minutes: int

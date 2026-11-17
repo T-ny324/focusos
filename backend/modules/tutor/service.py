@@ -353,6 +353,11 @@ class TutorService:
             raise SessionStateError(
                 f"session {row.id} has {n} attempt{'s' if n != 1 else ''} and cannot be deleted"
             )
+        if row.ended_at is None and row.plan_block_id is not None:
+            raise SessionStateError(
+                f"session {row.id} is open and linked to planner block {row.plan_block_id}; "
+                "end it first so the block is closed properly"
+            )
         self.session.delete(row)
         self.session.commit()
 

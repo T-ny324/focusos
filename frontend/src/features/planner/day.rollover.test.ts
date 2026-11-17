@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { carryOverVisible, lateSuggestion, logicalMinutes, nowMarkerIndex } from './day'
+import {
+  canMove,
+  canUndo,
+  carryOverTarget,
+  carryOverVisible,
+  lateSuggestion,
+  logicalMinutes,
+  nowMarkerIndex,
+} from './day'
 
 const blocks = [
   {
@@ -56,5 +64,48 @@ describe('rollover-aware clock (times before 04:00 end the logical day)', () => 
     expect(lateSuggestion({ ...view, blocks: [...view.blocks] }, '00:28')).toBeNull()
     // at 08:30 the 07:00 block is the reference and the optional 19:30 block is later
     expect(lateSuggestion({ ...view, blocks: [...view.blocks] }, '08:30')).toEqual(['b'])
+  })
+})
+
+describe('carry-over target and move/undo predicates (reviewer fixes)', () => {
+  const base = {
+    exists: true,
+    hard_stop: '20:30:00',
+    window: { start: '09:00:00', end: '23:00:00', from_plan: true },
+    blocks: [{ kind: 'focus' as const, status: 'planned' as const }],
+  }
+  it('today goes to tomorrow after the cutoff, a past day goes to today', () => {
+    const today = { ...base, day_key: '2026-11-17', is_today: true, blocks: [...base.blocks] }
+    expect(carryOverTarget(today, '2026-11-17', '19:00')).toBeNull()
+    expect(carryOverTarget(today, '2026-11-17', '21:00')).toEqual({ to: '2026-11-18', count: 1 })
+    const past = { ...base, day_key: '2026-11-16', is_today: false, blocks: [...base.blocks] }
+    expect(carryOverTarget(past, '2026-11-17', '09:00')).toEqual({ to: '2026-11-17', count: 1 })
+    const future = { ...base, day_key: '2026-11-18', is_today: false, blocks: [...base.blocks] }
+    expect(carryOverTarget(future, '2026-11-17', '09:00')).toBeNull()
+    expect(
+      carryOverTarget({ ...past, exists: false, blocks: [] }, '2026-11-17', '09:00'),
+    ).toBeNull()
+    expect(
+      carryOverTarget(
+        { ...past, blocks: [{ kind: 'break', status: 'planned' }] },
+        '2026-11-17',
+        '09:00',
+      ),
+    ).toBeNull()
+  })
+
+  it('partial blocks can be moved until carried over, and undo is refused after', () => {
+    const partial = {
+      status: 'partial' as const,
+      kind: 'focus' as const,
+      track_key: 'x',
+      moved_to_block_id: null,
+    }
+    expect(canMove(partial)).toBe(true)
+    expect(canUndo(partial)).toBe(true)
+    const carried = { ...partial, moved_to_block_id: 9 }
+    expect(canMove(carried)).toBe(false)
+    expect(canUndo(carried)).toBe(false)
+    expect(canMove({ ...partial, kind: 'break', track_key: null })).toBe(false)
   })
 })
