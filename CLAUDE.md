@@ -11,6 +11,7 @@ Approved plan: `~/.claude/plans/peaceful-crafting-clover.md`.
 | M1 daily-use MVP | **done** | 7 backend modules, 9 frontend features, reviewer findings fixed, `make check` green |
 | M2 learning engine | **done** | SRS, projects, applications, brain gym, rule-based draft generator; reviewer findings fixed; migration `6a64642dae9e` |
 | M3 self-knowledge | **stats radar done** (2026-11-15) | Profile → Stats radar + immutable snapshots shipped first (migration `b603b06f5df7`); focus analytics, weekly review, export still open |
+| Day plans (chat ↔ planner) | **done** (2026-11-17) | Today view by date, `set_day_plan`/`get_day_plan`/`update_block`/`move_block`/`carry_over` MCP tools, tutor sessions linked to blocks; migration `f9a28c4b6a93` |
 | M4 agents | — | planner/review/profiler/curriculum agents, Anthropic backend |
 
 ## Commands
@@ -28,6 +29,7 @@ scripts/install-launchd.sh    # optional: run the server at login via launchd (a
 uv run python -m backend.mcp_server            # MCP server for the Claude tutor (stdio; Claude Desktop launches it)
 uv run python scripts/tutor_smoke.py           # MCP end-to-end smoke test on a scratch instance (:8399)
 uv run python -m backend.cli tutor-import f.json   # import a tutoring session (docs/import_session.example.json)
+uv run python scripts/import_day_plan_20261117.py [--dry-run]   # one-off: 2026-11-17 plan from session #13, delete #12/#13
 ```
 Python 3.12 via uv (`.python-version`). Node 25. API docs at `/api/docs`. Config via `FOCUSOS_*` env or `.env`
 (see `.env.example`; `.env` is gitignored).
@@ -65,15 +67,16 @@ data/            (gitignored) focusos.db, backups/, server.log
 | tracks | tracks (seeded), curriculum items + progress log (TradingInterview); projects in M2 | ✓ M1, projects ✓ M2 | CurriculumItemUpdated, ProjectLogged | — |
 | braingym | cube timer + algorithms, chess log | ✓ M2 | CubeSolveLogged, ChessEntryLogged | — |
 | applications | job pipeline | ✓ M2 | ApplicationUpdated | — |
-| planner | day plan, blocks, start/skip/smallest-action, MVD, stats; draft generator in M2 | ✓ M1, generate ✓ M2 | PlanCreated, BlockStarted/Completed/Skipped | SessionCompleted |
+| planner | day plan, blocks, start/skip/smallest-action, MVD, stats; draft generator in M2; **day plans** (2026-11): header (summary/window/hard stop/deferred/revision), block notes/area/mode/optional/priority, tutor topic + due-item links, idempotent `PUT /day`, `GET /day` view with coverage, update/move/carry-over, tutor-session handlers | ✓ M1, generate ✓ M2, day plans ✓ 2026-11 | PlanCreated, BlockStarted/Completed/Skipped | SessionCompleted, TutorSessionStarted/Ended, tutor (`due_items`, `mastery`, `sessions_for_blocks`, `attempts_by_ids`, `resolve_topic_slug`) |
 | review | morning plan, shutdown (+backup); weekly review in M3 | ✓ M1 (weekly M3) | MorningPlanDone, DayShutdown, WeeklyReviewCompleted (M3) | — |
 | profile | **stats radar**: configurable attributes + weighted sources, 0–100 scoring with confidence/basis, immutable snapshots + history; best hours; focus analytics + operating manual in M3 | stats ✓ 2026-11, rest M3 | — | DayShutdown, TutorSessionEnded (M3: Session/Question/Habit/Block) |
 | agents | providers none/ollama (anthropic M4), CoachAgent, proposals, run log, worker thread | ✓ M1 (4 agents M4) | ProposalDecided | BlockSkipped, DayShutdown |
-| tutor | Claude-tutor sessions, attempts (hint rung, error tags), editable topics, mastery, habit notes, review rule; mirrors attempts into practice | ✓ M2.5 | TutorSessionEnded (practice publishes QuestionLogged for mirrors) | practice (`log_question`) |
+| tutor | Claude-tutor sessions (optionally linked to a planner block via `plan_block_id`), attempts (hint rung, error tags), editable topics, mastery, habit notes, review rule; mirrors attempts into practice; `delete_session` for empty sessions | ✓ M2.5 | TutorSessionStarted, TutorSessionEnded (practice publishes QuestionLogged for mirrors) | practice (`log_question`) |
 
 Frontend features (`src/features/`): today (composition), focus, habits, practice, tracks, planner, review,
 settings, agents — M1; applications, braingym — M2 (practice review dialog and tracks projects section too);
-profile (Stats radar, Settings → Stats attributes editor) — 2026-11. Each exports its page plus the pieces Today embeds via `index.ts`.
+profile (Stats radar, Settings → Stats attributes editor) — 2026-11; planner's `DayPlanCard` (the Today view's
+plan by date: timeline, coverage, deferred notes, carry-over) — 2026-11. Each exports its page plus the pieces Today embeds via `index.ts`.
 
 ### Keyboard map (M1 + M2)
 Global: `s` start next block · `k` skip next block · `d` log distraction · `q` quick-log question ·
@@ -92,6 +95,7 @@ Applications (M2): `n` new · `↑/↓` select · `e`/Enter edit (Enter only whe
 Brain gym (M2): `space` hold-to-time · `2` +2 · `x` DNF · `n` scramble · `backspace` delete last · `a` algorithm ·
 `c` chess log. Agents: `a/r` accept/reject.
 Profile (stats radar): `n` save a snapshot (Enter saves) · Enter/Space on a table row shows that attribute's history.
+Today (day plan card): `←/→` previous/next day · `t` back to today; block actions are buttons (Start/Done/Partial/Skip/Move/Undo).
 
 ### Module boundaries (enforced by `scripts/check_module_boundaries.py`, part of `make check`)
 - A module imports only `backend.core.*` and other modules' `service` / `schemas`. Never `models`, `router`.
@@ -148,6 +152,27 @@ another module; they list such needs under "Needs from integration".
 4. integration-engineer → reviewer → fixes → `make check` → commit → report.
 
 ## Decisions log
+- 2026-11-17 **Day plans extend the planner; no `day_plans` table.** A chat spec asked for `day_plans`/`plan_blocks`
+  keyed by date with topic/item/session link tables. The planner already had exactly that shape (`plans.day_key`
+  unique, `plan_blocks`), so the feature extends it instead of adding a second plan per day: new plan columns
+  (`summary`, `work_window_start`, `hard_stop`, `deferred_notes`, `revision`), new block columns (`notes`, `area`,
+  `mode`, `optional`, `priority`, `status_note`, `moved_to_block_id`, `actual_start/end`, `external_id`),
+  `plan_block_topics` / `plan_block_items` (slugs and attempt ids as strings/ints — no cross-module FKs), and
+  `tutor_sessions.plan_block_id` (opaque, like `focus_sessions.plan_block_id`) instead of a `plan_block_sessions`
+  table. Vocabulary mapping: "study" = `focus`, "in_progress" = `active`, `title` = `action`, `app` source =
+  `manual`; new enum values `BlockKind` meal/unavailable/project/stop, `BlockStatus.moved`, `PlanSource`
+  chat/carryover. **`plan_blocks.track_key` is nullable**: break/meal/unavailable/stop have no track and are never
+  the "next block"; work kinds derive a track from `area` (Prob/Stats → probability, Fin → brainteasers, Code →
+  leetcode, Code + `ml-` topic → ml_pipelines, admin → applications). Tutor ↔ planner linking goes through events
+  (`TutorSessionStarted`/`TutorSessionEnded` carry `plan_block_id`, `block_status`, `ended_at`) because planner
+  already depends on tutor's service. `PUT /planner/day` replaces only `planned` blocks, keeps the rest, rejects
+  overlap with active/done/partial blocks (skipped/moved don't hold their slot), and refuses a stale
+  `expected_revision` with the current plan in the 409 detail. `move_block`: planned → `moved`; a `partial` block
+  keeps its status (half credit) and gets `moved_to_block_id`. Unscheduled (timeless) blocks from the spec's §4.6
+  were not built; move/carry-over search the window for a free slot and report what did not fit. MCP tools:
+  `set_day_plan`, `get_day_plan`, `update_block`, `move_block`, `carry_over`, `delete_session` (empty sessions
+  only); `start_session(block_id)` / `end_session(block_status)`; 23 tools in total.
+  `scripts/import_day_plan_20261117.py` imported session #13's plan as 2026-11-17 and deleted sessions #12/#13.
 - 2026-10-26 **SQLAlchemy 2.0 + Pydantic v2, not SQLModel** — strict mypy support and no lag behind Pydantic.
 - 2026-10-26 **Python 3.12 via uv-managed interpreter** (system has 3.13/3.14 only); `uv` installed via Homebrew.
 - 2026-10-26 **Extra `braingym` module** so `tracks` stays about curricula/projects.

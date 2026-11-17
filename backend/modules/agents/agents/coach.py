@@ -274,7 +274,10 @@ class CoachAgent(Agent):
         )
 
 
-def _track_name(session: Session, track_key: TrackKey, cache: dict[TrackKey, str]) -> str:
+def _track_name(session: Session, track_key: TrackKey | None, cache: dict[TrackKey, str]) -> str:
+    """Display name of a block's track; trackless kinds (break, meal, …) read as "no track"."""
+    if track_key is None:
+        return "no track"
     if track_key not in cache:
         try:
             cache[track_key] = TracksService(session).get_track(track_key).name

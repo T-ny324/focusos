@@ -26,6 +26,8 @@ from backend.modules.planner import schemas
 from backend.modules.planner.service import PlannerService
 from backend.modules.tracks.schemas import TrackCreate
 from backend.modules.tracks.service import TracksService
+from backend.modules.tutor.schemas import AttemptCreate, TutorArea, TutorSessionMode
+from backend.modules.tutor.service import TutorService
 
 MONDAY_10 = datetime(2026, 10, 26, 10, 0, tzinfo=UTC)
 DAY = "2026-10-26"
@@ -110,3 +112,72 @@ def save(svc: PlannerService, *blocks: dict[str, Any], **overrides: Any) -> sche
     payload: dict[str, Any] = {"blocks": list(blocks)}
     payload.update(overrides)
     return svc.save_plan(schemas.PlanSave.model_validate(payload))
+
+
+# --- day plans (2026-11) -----------------------------------------------------------------
+
+
+@pytest.fixture
+def tutor(seeded: Session, clock: FakeClock, monkeypatch: pytest.MonkeyPatch) -> TutorService:
+    """A TutorService on the planner's frozen clock with a few topics."""
+    monkeypatch.setattr("backend.modules.tutor.service.now_utc", clock)
+    service = TutorService(seeded)
+    for area, name in (
+        (TutorArea.PROB, "Expectation"),
+        (TutorArea.PROB, "Conditional probability"),
+        (TutorArea.STATS, "Regression"),
+        (TutorArea.CODE, "Hashing"),
+        (TutorArea.CODE, "ML basics"),
+    ):
+        service.add_topic(area, name)
+    return service
+
+
+def log_due_item(
+    tutor: TutorService,
+    item: str,
+    *,
+    area: str = "Prob",
+    topic: str = "Expectation",
+    session_id: int | None = None,
+) -> int:
+    """A wrong attempt (due the same day); returns its attempt id. Opens and closes its own
+    tutor session unless `session_id` is given."""
+    own = session_id is None
+    sid = tutor.start_session(TutorSessionMode.DRILL_PROB, "setup").id if own else session_id
+    assert sid is not None
+    out = tutor.log_attempt(
+        AttemptCreate.model_validate(
+            {
+                "session_id": sid,
+                "area": area,
+                "topic": topic,
+                "item": item,
+                "result": "wrong",
+                "target_seconds": 120,
+            }
+        )
+    )
+    if own:
+        tutor.end_session(sid)
+    return out.id
+
+
+def dblock(start: str, end: str, action: str | None = None, **overrides: Any) -> dict[str, Any]:
+    """A day-plan block payload (no default track: it is derived from `area`)."""
+    payload: dict[str, Any] = {
+        "start_time": start,
+        "end_time": end,
+        "action": action or f"work {start}",
+        "area": "Prob",
+    }
+    payload.update(overrides)
+    return payload
+
+
+def set_day(
+    svc: PlannerService, *blocks: dict[str, Any], day: str = DAY, **extra: Any
+) -> schemas.DayPlanView:
+    payload: dict[str, Any] = {"day_key": day, "blocks": list(blocks)}
+    payload.update(extra)
+    return svc.set_day(schemas.DayPlanSet.model_validate(payload))

@@ -304,3 +304,17 @@ HH:MM–HH:MM title (status)'>"}`. Other 409s keep a plain string detail.
 - **export_day(day_key) → list[CalendarEvent]**: one event per work-kind block (local start/end as
   aware datetimes, `uid=f"focusos-block-{id}"`). Seam for Google/iCal sync; nothing calls it yet
   except `GET /day/export`.
+
+### Implementation notes (day plans)
+- Validation order in `set_day`: revision, window, times, links (topics/attempts), overlaps among new
+  blocks, overlap with kept blocks (409), and only then the track rule, so structural errors are
+  reported before a missing track.
+- `_reconcile` leaves an `active` block without `session_id` alone (it was activated by a tutor
+  session); the old "vanished session → planned" heal only applies to blocks with a focus session.
+- `moved` counts as terminal for the plan status (a plan whose blocks are all done/partial/skipped/moved
+  is `closed`). `completion_stats` ignores non-work kinds and `moved` blocks.
+- A `partial` block that already has `moved_to_block_id` is not moved again (409; skipped silently by
+  `carry_over`). Moves/carry-overs that create the target plan publish `PlanCreated`.
+- `topic_slugs` on `BlockOut` are bare slugs (`"hashing"`); the area is on `DayBlockOut.topics`.
+- Columns `plans.revision`, `plan_blocks.optional` / `priority` carry a `server_default` so the migration can
+  add them as NOT NULL.

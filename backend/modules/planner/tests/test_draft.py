@@ -281,7 +281,7 @@ def test_top3_matches_tracks_case_insensitively() -> None:
     by_track = {b.track_key: b.action for b in blocks}
     first: dict[str, str] = {}
     for b in blocks:
-        first.setdefault(b.track_key, b.action)
+        first.setdefault(b.track_key or "", b.action)
     assert first["fpga"] == "Finish FPGA UART TX"
     assert first["probability"] == "PROBABILITY set 3 Q1-5"
     assert by_track  # every track present

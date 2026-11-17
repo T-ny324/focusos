@@ -15,8 +15,10 @@ from backend.modules.planner import schemas
 from backend.modules.planner.service import (
     BlockNotFoundError,
     BlockStateError,
+    OverlapError,
     PlannerService,
     PlanNotFoundError,
+    RevisionConflictError,
 )
 from backend.modules.sessions.service import SessionStateError
 from backend.modules.tracks.service import TrackNotFoundError
@@ -31,12 +33,27 @@ STATS_DEFAULT_DAYS = 7
 
 @contextmanager
 def _http_errors() -> Iterator[None]:
-    """Unknown plan/block/track → 404; wrong block state or a session already open → 409;
-    impossible input (end before start, bad day key) → 422."""
+    """Unknown plan/block/track → 404; wrong block state or a session already open → 409
+    (stale revision and overlaps carry a structured detail); impossible input (end before start,
+    bad day key, unknown topic slug or attempt id) → 422."""
     try:
         yield
     except (PlanNotFoundError, BlockNotFoundError, TrackNotFoundError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except RevisionConflictError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "revision_mismatch",
+                "message": str(exc),
+                "current_revision": exc.current_revision,
+                "plan": exc.current.model_dump(mode="json"),
+            },
+        ) from exc
+    except OverlapError as exc:
+        raise HTTPException(
+            status_code=409, detail={"error": "overlap", "message": str(exc)}
+        ) from exc
     except (BlockStateError, SessionStateError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
@@ -137,3 +154,56 @@ def generate_draft(
         if existed:
             response.status_code = 200
         return result
+
+
+# --- day plans (2026-11) ---------------------------------------------------------------
+
+
+@router.get("/day", response_model=schemas.DayPlanView)
+def get_day(session: SessionDep, day_key: DayKeyQuery = None) -> schemas.DayPlanView:
+    """The day's plan with links, coverage and totals; `exists=false` (never 404) without one."""
+    with _http_errors():
+        return PlannerService(session).day_view(day_key)
+
+
+@router.put("/day", response_model=schemas.DayPlanView)
+def set_day(body: schemas.DayPlanSet, session: SessionDep) -> schemas.DayPlanView:
+    """Idempotent replace of the day's planned blocks. 409 overlap with started/finished blocks or
+    stale `expected_revision`; 422 validation; 404 unknown track."""
+    with _http_errors():
+        return PlannerService(session).set_day(body)
+
+
+@router.get("/day/export", response_model=list[schemas.CalendarEvent])
+def export_day(session: SessionDep, day_key: DayKeyQuery = None) -> list[schemas.CalendarEvent]:
+    """One calendar event per work block (calendar-sync seam)."""
+    with _http_errors():
+        return PlannerService(session).export_day(day_key)
+
+
+@router.post("/day/carry-over", response_model=schemas.CarryOverResult)
+def carry_over(body: schemas.CarryOverRequest, session: SessionDep) -> schemas.CarryOverResult:
+    """Move a day's unfinished work blocks to another day. 404 no source plan; 422 same day."""
+    with _http_errors():
+        return PlannerService(session).carry_over(body)
+
+
+@router.get("/blocks/{block_id}", response_model=schemas.BlockOut)
+def get_block(block_id: int, session: SessionDep) -> schemas.BlockOut:
+    with _http_errors():
+        return PlannerService(session).get_block(block_id)
+
+
+@router.patch("/blocks/{block_id}", response_model=schemas.BlockOut)
+def update_block(block_id: int, body: schemas.BlockUpdate, session: SessionDep) -> schemas.BlockOut:
+    """Edit one block (status, notes, times, links). 409 overlap or illegal status change."""
+    with _http_errors():
+        return PlannerService(session).update_block(block_id, body)
+
+
+@router.post("/blocks/{block_id}/move", response_model=schemas.MoveResult)
+def move_block(block_id: int, body: schemas.BlockMove, session: SessionDep) -> schemas.MoveResult:
+    """Copy the block to another day and mark the original moved. 409 not movable / no free
+    slot; 422 same day or bad times."""
+    with _http_errors():
+        return PlannerService(session).move_block(block_id, body)

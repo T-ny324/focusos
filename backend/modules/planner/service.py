@@ -32,11 +32,13 @@ from sqlalchemy.orm import Session, selectinload
 
 from backend.core.clock import (
     DayKey,
+    ensure_utc,
     now_local,
     now_utc,
     parse_day_key,
     rollover_hour,
     today_key,
+    tz,
     week_bounds,
     week_key_for,
     weekday,
@@ -48,10 +50,13 @@ from backend.core.domain_events import (
     BlockStarted,
     PlanCreated,
     SessionCompleted,
+    TutorSessionEnded,
+    TutorSessionStarted,
 )
 from backend.core.events import EventBus, bus
 from backend.core.prefs import PrefsService
 from backend.core.types import (
+    WORK_BLOCK_KINDS,
     BlockKind,
     BlockStatus,
     PlanSource,
@@ -60,6 +65,7 @@ from backend.core.types import (
     QuestionKind,
     SessionOutcome,
     SessionState,
+    SkipReason,
 )
 from backend.modules.applications.service import ApplicationsService
 from backend.modules.braingym.service import BraingymService
@@ -74,7 +80,7 @@ from backend.modules.planner.draft import (
     TrackInfo,
     build_draft,
 )
-from backend.modules.planner.models import Plan, PlanBlock
+from backend.modules.planner.models import Plan, PlanBlock, PlanBlockItem, PlanBlockTopic
 from backend.modules.practice.service import PracticeService
 from backend.modules.profile.service import ProfileService
 from backend.modules.sessions.schemas import SessionStart, TimerPreset
@@ -84,6 +90,8 @@ from backend.modules.sessions.service import (
     SessionStateError,
 )
 from backend.modules.tracks.service import TrackNotFoundError, TracksService
+from backend.modules.tutor.schemas import TutorArea, TutorSessionMode
+from backend.modules.tutor.service import TopicNotFoundError, TutorService
 
 logger = logging.getLogger(__name__)
 
@@ -95,8 +103,24 @@ DEFAULT_MVD: dict[str, Any] = {
     "focus_minutes": 0,
 }
 TERMINAL_STATUSES: frozenset[BlockStatus] = frozenset(
-    {BlockStatus.DONE, BlockStatus.PARTIAL, BlockStatus.SKIPPED}
+    {BlockStatus.DONE, BlockStatus.PARTIAL, BlockStatus.SKIPPED, BlockStatus.MOVED}
 )
+LIVE_STATUSES: frozenset[BlockStatus] = frozenset(
+    {BlockStatus.PLANNED, BlockStatus.ACTIVE, BlockStatus.DONE, BlockStatus.PARTIAL}
+)
+BLOCKING_KEPT_STATUSES: frozenset[BlockStatus] = frozenset(
+    {BlockStatus.ACTIVE, BlockStatus.DONE, BlockStatus.PARTIAL}
+)
+SLOT_STEP_MINUTES = 5
+DEFAULT_WINDOW = (time(9, 0), time(23, 0))
+TRACK_BY_AREA: dict[TutorArea, str] = {
+    TutorArea.PROB: "probability",
+    TutorArea.STATS: "probability",
+    TutorArea.FIN: "brainteasers",
+    TutorArea.CODE: "leetcode",
+}
+ML_TRACK = "ml_pipelines"
+ML_SLUG_PREFIX = "ml-"
 DEADLINE_HORIZON_DAYS = 7
 DROPPABLE_STATUSES: frozenset[BlockStatus] = frozenset({BlockStatus.PLANNED})
 """Only untouched blocks may be dropped by the editor: a skip is evidence and stays on record."""
@@ -116,6 +140,19 @@ class BlockNotFoundError(PlannerError, LookupError):
 
 class BlockStateError(PlannerError):
     """The block is not in the state the operation needs (→ 409)."""
+
+
+class RevisionConflictError(BlockStateError):
+    """`expected_revision` is stale (→ 409 `revision_mismatch`); carries the current plan."""
+
+    def __init__(self, message: str, current: schemas.DayPlanView) -> None:
+        super().__init__(message)
+        self.current = current
+        self.current_revision = current.revision or 0
+
+
+class OverlapError(BlockStateError):
+    """A block would overlap a live block of the plan (→ 409 `overlap`)."""
 
 
 # --- pure helpers ------------------------------------------------------------------
@@ -152,9 +189,46 @@ def _validate_times(start: time, end: time) -> int:
     return minutes
 
 
+def _logical_minute(t: time) -> int:
+    """Minutes since the day's start; times before the rollover hour are the END of the day."""
+    minutes = t.hour * 60 + t.minute
+    return minutes + 24 * 60 if t.hour < rollover_hour() else minutes
+
+
+def _time_from_logical(minute: int) -> time:
+    minute %= 24 * 60
+    return time(minute // 60, minute % 60)
+
+
+def _span(block: PlanBlock) -> tuple[int, int]:
+    start = _logical_minute(block.start_time)
+    return start, start + block.planned_minutes
+
+
+def _span_of(start: time, end: time) -> tuple[int, int]:
+    first = _logical_minute(start)
+    return first, first + _validate_times(start, end)
+
+
+def _label(start: time, end: time, title: str, status: BlockStatus | None = None) -> str:
+    text = f"{start:%H:%M}\u2013{end:%H:%M} {title}"
+    return f"{text} ({status.value})" if status is not None else text
+
+
+def _touch(plan: Plan, now: datetime) -> None:
+    """Every change to a plan or its blocks bumps the revision."""
+    plan.updated_at = now
+    plan.revision = (plan.revision or 0) + 1
+
+
 def _row_to_in(row: PlanBlock, *, keep_id: bool) -> schemas.BlockIn:
     """A block row as editor input: the shape of the block without its history."""
     return schemas.BlockIn(
+        area=TutorArea(row.area) if row.area else None,
+        mode=TutorSessionMode(row.mode) if row.mode else None,
+        notes=row.notes,
+        optional=row.optional,
+        priority=row.priority,
         id=row.id if keep_id else None,
         start_time=row.start_time,
         end_time=row.end_time,
@@ -241,6 +315,18 @@ def _to_out(block: PlanBlock) -> schemas.BlockOut:
         implementation_intention=implementation_intention(
             block.start_time, block.action, block.place
         ),
+        area=TutorArea(block.area) if block.area else None,
+        mode=TutorSessionMode(block.mode) if block.mode else None,
+        notes=block.notes,
+        optional=block.optional,
+        priority=block.priority,
+        status_note=block.status_note,
+        moved_to_block_id=block.moved_to_block_id,
+        actual_start=block.actual_start,
+        actual_end=block.actual_end,
+        external_id=block.external_id,
+        topic_slugs=[t.topic_slug for t in block.topics],
+        attempt_ids=[i.attempt_id for i in block.items],
     )
 
 
@@ -256,6 +342,11 @@ def _plan_out(plan: Plan) -> schemas.PlanOut:
         blocks=[_to_out(b) for b in blocks],
         created_at=plan.created_at,
         updated_at=plan.updated_at,
+        summary=plan.summary,
+        work_window_start=plan.work_window_start,
+        hard_stop=plan.hard_stop,
+        deferred_notes=plan.deferred_notes,
+        revision=plan.revision,
     )
 
 
@@ -272,7 +363,14 @@ class PlannerService:
         return parse_day_key(day_key).isoformat()
 
     def _plan_for_day(self, day: DayKey) -> Plan | None:
-        stmt = select(Plan).options(selectinload(Plan.blocks)).where(Plan.day_key == day)
+        stmt = (
+            select(Plan)
+            .options(
+                selectinload(Plan.blocks).selectinload(PlanBlock.topics),
+                selectinload(Plan.blocks).selectinload(PlanBlock.items),
+            )
+            .where(Plan.day_key == day)
+        )
         return self.session.scalars(stmt).first()
 
     def _block(self, block_id: int) -> PlanBlock:
@@ -284,6 +382,11 @@ class PlannerService:
     def _begin_session(self, block: PlanBlock) -> schemas.BlockOut:
         """Start a focus session for a planned block; the block becomes active. Pending changes
         (e.g. a freshly inserted block) are rolled back when sessions refuses to start."""
+        if block.track_key is None or block.kind not in WORK_BLOCK_KINDS:
+            raise BlockStateError(
+                f"block {block.id} is a {block.kind.value} block without a track: it cannot "
+                "start a focus session"
+            )
         try:
             track = TracksService(self.session).get_track(block.track_key)
             started = SessionsService(self.session).start(
@@ -301,10 +404,11 @@ class PlannerService:
         now = now_utc()
         block.status = BlockStatus.ACTIVE
         block.session_id = started.id
+        block.actual_start = block.actual_start or now
         block.updated_at = now
         plan = block.plan
         _refresh_plan_status(plan)
-        plan.updated_at = now
+        _touch(plan, now)
         self.session.commit()
         bus.publish(
             BlockStarted(
@@ -333,12 +437,12 @@ class PlannerService:
         for block in plan.blocks:
             if block.status != BlockStatus.ACTIVE:
                 continue
-            session_out = None
-            if block.session_id is not None:
-                try:
-                    session_out = SessionsService(self.session).get(block.session_id)
-                except SessionNotFoundError:
-                    session_out = None
+            if block.session_id is None:
+                continue  # made active by a tutor session, not a focus session
+            try:
+                session_out = SessionsService(self.session).get(block.session_id)
+            except SessionNotFoundError:
+                session_out = None
             if session_out is None:
                 block.status = BlockStatus.PLANNED
                 block.session_id = None
@@ -354,18 +458,155 @@ class PlannerService:
                     bus.publish(completed)
         if changed:
             _refresh_plan_status(plan)
-            plan.updated_at = now_utc()
+            _touch(plan, now_utc())
             self.session.commit()
+
+    # --- day-plan helpers --------------------------------------------------------
+    def _active_track_keys(self) -> list[str]:
+        return [t.key for t in TracksService(self.session).list_tracks()]
+
+    def _default_track(self, kind: BlockKind, area: str | None, slugs: list[str]) -> str | None:
+        """The track rule: admin → applications; else by area (Prob/Stats → probability, Fin →
+        brainteasers, Code → leetcode, or ml_pipelines for an `ml-` topic). Only an active track
+        qualifies; None when nothing can be derived."""
+        active = set(self._active_track_keys())
+        candidates: list[str] = []
+        if kind == BlockKind.ADMIN:
+            candidates.append("applications")
+        elif area is not None:
+            if area == TutorArea.CODE.value and any(s.startswith(ML_SLUG_PREFIX) for s in slugs):
+                candidates.append(ML_TRACK)
+            by_area = TRACK_BY_AREA.get(TutorArea(area))
+            if by_area is not None:
+                candidates.append(by_area)
+        return next((c for c in candidates if c in active), None)
+
+    def _resolve_track(
+        self,
+        item: schemas.BlockIn,
+        existing: PlanBlock | None,
+        slugs: list[str],
+        warnings: list[str] | None,
+    ) -> str | None:
+        """The block's track: given (must exist), derived, or None for non-work kinds."""
+        if item.kind not in WORK_BLOCK_KINDS:
+            if item.track_key is not None and warnings is not None:
+                warnings.append(
+                    f"{_label(item.start_time, item.end_time, item.action)} is a "
+                    f"{item.kind.value} block: its track was ignored"
+                )
+            return None
+        if item.track_key is not None:
+            TracksService(self.session).get_track(item.track_key)
+            return item.track_key
+        if item.area is not None:
+            area: str | None = item.area.value
+        else:
+            area = existing.area if existing is not None else None
+        derived = self._default_track(item.kind, area, slugs)
+        if derived is None and existing is not None and existing.kind == item.kind:
+            derived = existing.track_key
+        if derived is None:
+            raise ValueError(
+                f"track_key is required for {item.kind.value} blocks; "
+                f"active tracks: {', '.join(self._active_track_keys())}"
+            )
+        return derived
+
+    def _resolve_links(
+        self, items: list[schemas.BlockIn], existing: list[PlanBlock | None]
+    ) -> list[tuple[list[tuple[str, str]] | None, list[int] | None]]:
+        """Topic slugs → (area, slug) and attempt ids, validated against the tutor module.
+        `None` stays `None` (keep the block's links). Unknown ones → ValueError listing them."""
+        tutor = TutorService(self.session)
+        bad_topics: list[str] = []
+        other: list[str] = []
+        resolved: list[list[tuple[str, str]] | None] = []
+        for item, row in zip(items, existing, strict=True):
+            if item.topic_slugs is None:
+                resolved.append(None)
+                continue
+            area = item.area
+            if area is None and row is not None and row.area:
+                area = TutorArea(row.area)
+            pairs: list[tuple[str, str]] = []
+            for ref in item.topic_slugs:
+                try:
+                    topic = tutor.resolve_topic_slug(ref, area)
+                except TopicNotFoundError:
+                    bad_topics.append(ref)
+                except ValueError as exc:
+                    other.append(str(exc))
+                else:
+                    pair = (topic.area.value, topic.slug)
+                    if pair not in pairs:
+                        pairs.append(pair)
+            resolved.append(pairs)
+        wanted = sorted({a for item in items for a in item.attempt_ids or []})
+        found = {a.id for a in tutor.attempts_by_ids(wanted)}
+        missing = [a for a in wanted if a not in found]
+        problems = list(other)
+        if bad_topics:
+            problems.append(f"unknown topic slug(s): {', '.join(dict.fromkeys(bad_topics))}")
+        if missing:
+            problems.append(f"unknown attempt id(s): {', '.join(str(a) for a in missing)}")
+        if problems:
+            raise ValueError("; ".join(problems))
+        return [
+            (pairs, None if item.attempt_ids is None else list(dict.fromkeys(item.attempt_ids)))
+            for pairs, item in zip(resolved, items, strict=True)
+        ]
+
+    @staticmethod
+    def _apply_links(
+        row: PlanBlock, topics: list[tuple[str, str]] | None, attempts: list[int] | None
+    ) -> None:
+        if topics is not None:
+            for t in list(row.topics):
+                if (t.area, t.topic_slug) not in topics:
+                    row.topics.remove(t)
+            have = {(t.area, t.topic_slug) for t in row.topics}
+            for area, slug in topics:
+                if (area, slug) not in have:
+                    row.topics.append(PlanBlockTopic(area=area, topic_slug=slug))
+        if attempts is not None:
+            for i in list(row.items):
+                if i.attempt_id not in attempts:
+                    row.items.remove(i)
+            have_ids = {i.attempt_id for i in row.items}
+            for attempt_id in attempts:
+                if attempt_id not in have_ids:
+                    row.items.append(PlanBlockItem(attempt_id=attempt_id))
+
+    @staticmethod
+    def _apply_fields(row: PlanBlock, item: schemas.BlockIn, *, is_new: bool) -> None:
+        """Day-plan fields: a field the editor did not send keeps the stored value on an existing
+        block; new blocks take the schema defaults."""
+        sent = item.model_fields_set
+        if is_new or "notes" in sent:
+            row.notes = item.notes
+        if is_new or "optional" in sent:
+            row.optional = item.optional
+        if is_new or "priority" in sent:
+            row.priority = item.priority
+        if is_new or "area" in sent:
+            row.area = item.area.value if item.area else None
+        if is_new or "mode" in sent:
+            row.mode = item.mode.value if item.mode else None
+
+    @staticmethod
+    def _slugs_for(
+        item: schemas.BlockIn,
+        links: tuple[list[tuple[str, str]] | None, list[int] | None],
+        row: PlanBlock | None,
+    ) -> list[str]:
+        if links[0] is not None:
+            return [slug for _, slug in links[0]]
+        return [t.topic_slug for t in row.topics] if row is not None else []
 
     def save_plan(self, data: schemas.PlanSave) -> schemas.PlanOut:
         """Upsert the day's plan. Blocks are re-ordered by start_time. Publishes PlanCreated."""
         day = self._resolve_day(data.day_key)
-        tracks = TracksService(self.session)
-        minutes: list[int] = []
-        for item in data.blocks:
-            minutes.append(_validate_times(item.start_time, item.end_time))
-            tracks.get_track(item.track_key)
-
         plan = self._plan_for_day(day)
         existing = {} if plan is None else {b.id: b for b in plan.blocks}
         wanted_ids = {item.id for item in data.blocks if item.id is not None}
@@ -374,6 +615,15 @@ class PlannerService:
             raise BlockNotFoundError(
                 f"block(s) {sorted(unknown)} are not part of the plan for {day}"
             )
+        minutes: list[int] = []
+        for item in data.blocks:
+            minutes.append(_validate_times(item.start_time, item.end_time))
+        rows = [existing.get(item.id) if item.id is not None else None for item in data.blocks]
+        links = self._resolve_links(data.blocks, rows)
+        tracks = [
+            self._resolve_track(item, row, self._slugs_for(item, link, row), None)
+            for item, row, link in zip(data.blocks, rows, links, strict=True)
+        ]
 
         now = now_utc()
         created = plan is None
@@ -388,6 +638,7 @@ class PlannerService:
                 status=PlanStatus.DRAFT,
                 source=data.source,
                 available_minutes=available,
+                revision=0,
                 created_at=now,
                 updated_at=now,
             )
@@ -396,26 +647,34 @@ class PlannerService:
             plan.source = data.source
             if data.available_minutes is not None:
                 plan.available_minutes = data.available_minutes
-            plan.updated_at = now
+        for name in ("summary", "work_window_start", "hard_stop", "deferred_notes"):
+            value = getattr(data, name)
+            if value is not None:
+                setattr(plan, name, value)
+        _touch(plan, now)
 
         for row in list(plan.blocks):
             if row.id not in wanted_ids and row.status in DROPPABLE_STATUSES:
                 plan.blocks.remove(row)
-        for item, planned in zip(data.blocks, minutes, strict=True):
-            if item.id is None:
+        for item, planned, track, link in zip(data.blocks, minutes, tracks, links, strict=True):
+            is_new = item.id is None
+            if is_new:
                 row = PlanBlock(status=BlockStatus.PLANNED, created_at=now)
                 plan.blocks.append(row)
             else:
+                assert item.id is not None
                 row = existing[item.id]
             row.start_time = item.start_time
             row.end_time = item.end_time
             row.planned_minutes = planned
-            row.track_key = item.track_key
+            row.track_key = track
             row.action = item.action
             row.place = item.place
             row.kind = item.kind
             row.preset = item.preset
             row.review_item_ids = list(item.review_item_ids)
+            self._apply_fields(row, item, is_new=is_new)
+            self._apply_links(row, link[0], link[1])
             row.updated_at = now
         self.session.flush()
         _renumber(sorted(plan.blocks, key=_logical_order_key))
@@ -482,7 +741,15 @@ class PlannerService:
         planned = (
             []
             if plan is None
-            else _ordered([b for b in plan.blocks if b.status == BlockStatus.PLANNED])
+            else _ordered(
+                [
+                    b
+                    for b in plan.blocks
+                    if b.status == BlockStatus.PLANNED
+                    and b.kind in WORK_BLOCK_KINDS
+                    and b.track_key is not None
+                ]
+            )
         )
         if not planned:
             return schemas.NextBlock(block=None, starts_in_minutes=None, is_overdue=False)
@@ -522,7 +789,7 @@ class PlannerService:
         block.updated_at = now
         plan = block.plan
         _refresh_plan_status(plan)
-        plan.updated_at = now
+        _touch(plan, now)
         self.session.commit()
         bus.publish(
             BlockSkipped(
@@ -544,6 +811,8 @@ class PlannerService:
         new block; the stuck block is untouched. Also the path the CoachAgent's accepted
         proposal takes."""
         stuck = self._block(block_id)
+        if stuck.track_key is None:
+            raise BlockStateError(f"block {block_id} has no track: there is no smaller version")
         plan = stuck.plan
         now = now_utc()
         local = now_local()
@@ -567,7 +836,7 @@ class PlannerService:
         ordered.insert(ordered.index(stuck), new)
         plan.blocks.append(new)
         _renumber(ordered)
-        plan.updated_at = now
+        _touch(plan, now)
         self.session.flush()
         if data.start_now:
             return self._begin_session(new)
@@ -637,7 +906,11 @@ class PlannerService:
             .join(PlanBlock.plan)
             .where(Plan.day_key >= start_key, Plan.day_key <= end_key)
         )
-        blocks = list(self.session.scalars(stmt).all())
+        blocks = [
+            b
+            for b in self.session.scalars(stmt).all()
+            if b.kind in WORK_BLOCK_KINDS and b.status != BlockStatus.MOVED
+        ]
         by_status = Counter(b.status for b in blocks)
         done = by_status[BlockStatus.DONE]
         partial = by_status[BlockStatus.PARTIAL]
@@ -663,6 +936,705 @@ class PlannerService:
             ),
             top_skip_reasons=sorted(reasons.items(), key=lambda kv: (-kv[1], kv[0].value)),
         )
+
+    # --- day plans (2026-11) -------------------------------------------------------
+    def _window(self, plan: Plan | None) -> schemas.EffectiveWindow:
+        """The plan's work window when both ends are set, else prefs `plan_window`."""
+        if plan is not None and plan.work_window_start is not None and plan.hard_stop is not None:
+            return schemas.EffectiveWindow(
+                start=plan.work_window_start, end=plan.hard_stop, from_plan=True
+            )
+        raw = PrefsService(self.session).get("plan_window", {})
+        raw = raw if isinstance(raw, dict) else {}
+        try:
+            start = time.fromisoformat(str(raw.get("start", DEFAULT_WINDOW[0].isoformat())))
+            end = time.fromisoformat(str(raw.get("end", DEFAULT_WINDOW[1].isoformat())))
+        except ValueError:
+            start, end = DEFAULT_WINDOW
+        if end <= start:
+            start, end = DEFAULT_WINDOW
+        return schemas.EffectiveWindow(start=start, end=end, from_plan=False)
+
+    def _planned_datetime(self, plan: Plan, at: time) -> datetime:
+        """The aware-UTC instant of a wall-clock time inside the plan's logical day."""
+        local_date = _block_calendar_date(parse_day_key(plan.day_key), at)
+        return datetime.combine(local_date, at, tzinfo=tz()).astimezone(UTC)
+
+    def _focus_session_running(self, block: PlanBlock) -> bool:
+        if block.session_id is None:
+            return False
+        try:
+            out = SessionsService(self.session).get(block.session_id)
+        except SessionNotFoundError:
+            return False
+        return out.state != SessionState.FINISHED
+
+    def set_day(self, data: schemas.DayPlanSet) -> schemas.DayPlanView:
+        """Idempotent replace of a day's planned blocks (README "set_day")."""
+        day = self._resolve_day(data.day_key)
+        oldest = parse_day_key(today_key()) - timedelta(days=schemas.MAX_PLAN_AGE_DAYS)
+        if parse_day_key(day) < oldest:
+            raise ValueError(
+                f"{day} is more than {schemas.MAX_PLAN_AGE_DAYS} days in the past: "
+                "past days cannot be re-planned"
+            )
+        plan = self._plan_for_day(day)
+        if plan is not None:
+            self._reconcile(plan)
+            if data.expected_revision is not None and data.expected_revision != plan.revision:
+                raise RevisionConflictError(
+                    f"the plan for {day} is at revision {plan.revision}, not "
+                    f"{data.expected_revision}: it changed since you read it",
+                    self.day_view(day),
+                )
+        window_start = data.work_window_start or (plan.work_window_start if plan else None)
+        hard_stop = data.hard_stop or (plan.hard_stop if plan else None)
+        if (
+            window_start is not None
+            and hard_stop is not None
+            and _logical_minute(window_start) >= _logical_minute(hard_stop)
+        ):
+            raise ValueError("work_window_start must be before hard_stop")
+
+        spans = [_span_of(b.start_time, b.end_time) for b in data.blocks]
+        links = self._resolve_links(data.blocks, [None] * len(data.blocks))
+        warnings: list[str] = []
+        overlaps: list[str] = []
+        for i, first in enumerate(data.blocks):
+            for j in range(i + 1, len(data.blocks)):
+                second = data.blocks[j]
+                if spans[i][0] < spans[j][1] and spans[j][0] < spans[i][1]:
+                    overlaps.append(
+                        f"{_label(first.start_time, first.end_time, first.action)} ↔ "
+                        f"{_label(second.start_time, second.end_time, second.action)}"
+                    )
+        if overlaps:
+            raise ValueError("blocks overlap: " + "; ".join(overlaps))
+        kept = [b for b in (plan.blocks if plan else []) if b.status != BlockStatus.PLANNED]
+        conflicts = [
+            f"{_label(new.start_time, new.end_time, new.action)} ↔ "
+            f"{_label(old.start_time, old.end_time, old.action, old.status)}"
+            for new, span in zip(data.blocks, spans, strict=True)
+            for old in kept
+            if old.status in BLOCKING_KEPT_STATUSES
+            and span[0] < _span(old)[1]
+            and _span(old)[0] < span[1]
+        ]
+        if conflicts:
+            raise OverlapError(
+                "new blocks overlap blocks that already started or finished: "
+                + "; ".join(conflicts)
+            )
+
+        tracks = [
+            self._resolve_track(item, None, self._slugs_for(item, link, None), warnings)
+            for item, link in zip(data.blocks, links, strict=True)
+        ]
+        for item, kind_track in zip(data.blocks, tracks, strict=True):
+            if kind_track is None or item.kind not in WORK_BLOCK_KINDS:
+                continue
+            title = _label(item.start_time, item.end_time, item.action)
+            if window_start is not None and _logical_minute(item.start_time) < _logical_minute(
+                window_start
+            ):
+                warnings.append(f"{title} is outside the work window")
+            if hard_stop is not None and _span_of(item.start_time, item.end_time)[
+                1
+            ] > _logical_minute(hard_stop):
+                warnings.append(f"{title} ends after the {hard_stop:%H:%M} hard stop")
+        usage: Counter[int] = Counter()
+        for row in kept:
+            usage.update(i.attempt_id for i in row.items)
+        for link in links:
+            usage.update(link[1] or [])
+        warnings.extend(
+            f"attempt {attempt_id} is linked to {n} blocks"
+            for attempt_id, n in sorted(usage.items())
+            if n > 1
+        )
+
+        now = now_utc()
+        created = plan is None
+        if plan is None:
+            plan = Plan(
+                day_key=day,
+                status=PlanStatus.DRAFT,
+                source=data.source,
+                available_minutes=PrefsService(self.session).budget_minutes(weekday(day)),
+                revision=0,
+                created_at=now,
+                updated_at=now,
+            )
+            self.session.add(plan)
+        else:
+            plan.source = data.source
+        for name in ("summary", "work_window_start", "hard_stop", "deferred_notes"):
+            value = getattr(data, name)
+            if value is not None:
+                setattr(plan, name, value)
+        for row in list(plan.blocks):
+            if row.status == BlockStatus.PLANNED:
+                plan.blocks.remove(row)
+        for item, span, track, link in zip(data.blocks, spans, tracks, links, strict=True):
+            row = PlanBlock(
+                status=BlockStatus.PLANNED,
+                start_time=item.start_time,
+                end_time=item.end_time,
+                planned_minutes=span[1] - span[0],
+                track_key=track,
+                action=item.action,
+                place=item.place,
+                kind=item.kind,
+                preset=item.preset,
+                review_item_ids=list(item.review_item_ids),
+                created_at=now,
+                updated_at=now,
+            )
+            plan.blocks.append(row)
+            self._apply_fields(row, item, is_new=True)
+            self._apply_links(row, link[0], link[1])
+        self.session.flush()
+        _renumber(sorted(plan.blocks, key=_logical_order_key))
+        _refresh_plan_status(plan)
+        _touch(plan, now)
+        self.session.commit()
+        if created:
+            bus.publish(
+                PlanCreated(
+                    plan_id=plan.id,
+                    day_key=day,
+                    source=plan.source.value,
+                    blocks=len(plan.blocks),
+                    planned_minutes=sum(b.planned_minutes for b in plan.blocks),
+                )
+            )
+        view = self.day_view(day)
+        view.warnings = warnings
+        return view
+
+    def day_view(self, day_key: DayKey | None = None) -> schemas.DayPlanView:
+        """The plan (or `exists=false`) with links resolved, coverage and totals."""
+        day = self._resolve_day(day_key)
+        plan = self._plan_for_day(day)
+        if plan is not None:
+            self._reconcile(plan)
+        rows = _ordered(list(plan.blocks)) if plan is not None else []
+        tutor = TutorService(self.session)
+        due = tutor.due_items(day)
+        is_today = day == today_key()
+        attempts = {
+            a.id: a
+            for a in tutor.attempts_by_ids(sorted({i.attempt_id for b in rows for i in b.items}))
+        }
+        superseders = {
+            a.id: a
+            for a in tutor.attempts_by_ids(
+                [a.superseded_by for a in attempts.values() if a.superseded_by is not None]
+            )
+        }
+        sessions = tutor.sessions_for_blocks([b.id for b in rows])
+        mastery = {(m.area.value, m.slug): m for m in tutor.mastery()}
+
+        def covered(attempt_id: int, block: PlanBlock) -> bool:
+            attempt = attempts.get(attempt_id)
+            if attempt is None or attempt.superseded_by is None:
+                return False
+            newer = superseders.get(attempt.superseded_by)
+            return newer is not None and newer.session_id in {
+                s.id for s in sessions.get(block.id, [])
+            }
+
+        def topic_out(row_topic: PlanBlockTopic) -> schemas.BlockTopicOut:
+            area = TutorArea(row_topic.area)
+            seen = mastery.get((row_topic.area, row_topic.topic_slug))
+            if seen is not None:
+                return schemas.BlockTopicOut(
+                    area=area,
+                    slug=seen.slug,
+                    name=seen.topic,
+                    level=seen.level,
+                    label=seen.label,
+                )
+            try:
+                name = tutor.resolve_topic_slug(row_topic.topic_slug, area).name
+            except (TopicNotFoundError, ValueError):
+                name = row_topic.topic_slug
+            return schemas.BlockTopicOut(
+                area=area, slug=row_topic.topic_slug, name=name, level=0, label="Unseen"
+            )
+
+        window_start = plan.work_window_start if plan else None
+        hard_stop = plan.hard_stop if plan else None
+        day_blocks: list[schemas.DayBlockOut] = []
+        for row in rows:
+            is_work = row.kind in WORK_BLOCK_KINDS
+            items = []
+            for link in row.items:
+                a = attempts.get(link.attempt_id)
+                if a is None:
+                    continue
+                items.append(
+                    schemas.BlockItemOut(
+                        attempt_id=a.id,
+                        area=a.area,
+                        topic=a.topic,
+                        item=a.item,
+                        next_due=a.next_due,
+                        due=a.superseded_by is None and a.next_due <= day,
+                        covered=covered(a.id, row),
+                    )
+                )
+            day_blocks.append(
+                schemas.DayBlockOut(
+                    **_to_out(row).model_dump(),
+                    topics=[topic_out(t) for t in row.topics],
+                    items=items,
+                    tutor_sessions=[
+                        schemas.BlockTutorSessionOut(
+                            tutor_session_id=s.id,
+                            mode=s.mode,
+                            goal=s.goal,
+                            started_at=s.started_at,
+                            ended_at=s.ended_at,
+                            attempts=s.summary.attempts if s.summary else 0,
+                        )
+                        for s in sessions.get(row.id, [])
+                    ],
+                    outside_window=bool(
+                        is_work
+                        and window_start is not None
+                        and _logical_minute(row.start_time) < _logical_minute(window_start)
+                    ),
+                    after_hard_stop=bool(
+                        is_work
+                        and hard_stop is not None
+                        and _span(row)[1] > _logical_minute(hard_stop)
+                    ),
+                )
+            )
+
+        current: int | None = None
+        if is_today:
+            now_minute = _logical_minute(now_local().time())
+            for row in rows:
+                if row.status in (BlockStatus.SKIPPED, BlockStatus.MOVED):
+                    continue
+                start, end = _span(row)
+                if start <= now_minute < end:
+                    current = row.id
+                    break
+
+        linked = {i.attempt_id for b in rows for i in b.items}
+        covered_ids = {i.attempt_id for b in rows for i in b.items if covered(i.attempt_id, b)}
+        coverage = schemas.Coverage(
+            due_items_total=len(due),
+            scheduled=sum(1 for d in due if d.attempt_id in linked),
+            covered=len(covered_ids),
+            unscheduled=[
+                schemas.DueItemSummary(
+                    attempt_id=d.attempt_id,
+                    area=d.area,
+                    topic=d.topic,
+                    item=d.item,
+                    next_due=d.next_due,
+                    days_overdue=d.days_overdue,
+                )
+                for d in due
+                if d.attempt_id not in linked
+            ],
+        )
+        counted = [
+            b
+            for b in rows
+            if b.kind in WORK_BLOCK_KINDS
+            and b.status not in (BlockStatus.SKIPPED, BlockStatus.MOVED)
+        ]
+        by_area: Counter[str] = Counter()
+        by_kind: Counter[str] = Counter()
+        for b in counted:
+            by_area[b.area or "none"] += b.planned_minutes
+            by_kind[b.kind.value] += b.planned_minutes
+        totals = schemas.Totals(
+            planned_minutes=sum(b.planned_minutes for b in counted),
+            done_minutes=sum(
+                b.actual_minutes or 0
+                for b in rows
+                if b.status in (BlockStatus.DONE, BlockStatus.PARTIAL)
+            ),
+            by_area=dict(by_area),
+            by_kind=dict(by_kind),
+        )
+        return schemas.DayPlanView(
+            day_key=day,
+            exists=plan is not None,
+            is_today=is_today,
+            plan_id=plan.id if plan else None,
+            status=plan.status if plan else None,
+            source=plan.source if plan else None,
+            revision=plan.revision if plan else None,
+            summary=plan.summary if plan else None,
+            work_window_start=window_start,
+            hard_stop=hard_stop,
+            deferred_notes=plan.deferred_notes if plan else None,
+            available_minutes=plan.available_minutes if plan else None,
+            updated_at=plan.updated_at if plan else None,
+            window=self._window(plan),
+            blocks=day_blocks,
+            current_block_id=current,
+            coverage=coverage,
+            totals=totals,
+        )
+
+    def get_block(self, block_id: int) -> schemas.BlockOut:
+        block = self._block(block_id)
+        if block.status == BlockStatus.ACTIVE:
+            self._reconcile(block.plan)
+        return _to_out(block)
+
+    def update_block(self, block_id: int, data: schemas.BlockUpdate) -> schemas.BlockOut:
+        """Edit one block in place; only the fields sent change (README "update_block")."""
+        block = self._block(block_id)
+        plan = block.plan
+        if block.status == BlockStatus.ACTIVE:
+            self._reconcile(plan)
+        sent = data.model_fields_set
+        current = block.status
+        target = BlockStatus(data.status) if data.status is not None else current
+
+        if target != current:
+            if target == BlockStatus.PLANNED:
+                allowed = current in TERMINAL_STATUSES - {BlockStatus.MOVED}
+            else:
+                allowed = current in (BlockStatus.PLANNED, BlockStatus.ACTIVE, BlockStatus.PARTIAL)
+            if not allowed:
+                raise BlockStateError(
+                    f"block {block_id} is {current.value}: it cannot become {target.value}"
+                )
+            if current == BlockStatus.ACTIVE and self._focus_session_running(block):
+                raise BlockStateError(f"block {block_id} is active: finish its session first")
+
+        start = data.start_time or block.start_time
+        end = data.end_time or block.end_time
+        times_changed = (data.start_time is not None or data.end_time is not None) and (
+            (start, end) != (block.start_time, block.end_time)
+        )
+        minutes = block.planned_minutes
+        if data.start_time is not None or data.end_time is not None:
+            minutes = _validate_times(start, end)
+        if times_changed or (target == BlockStatus.PLANNED and current != target):
+            first = _logical_minute(start)
+            clashes = [
+                f"{_label(start, end, data.action or block.action)} ↔ "
+                f"{_label(o.start_time, o.end_time, o.action, o.status)}"
+                for o in plan.blocks
+                if o.id != block.id
+                and o.status in LIVE_STATUSES
+                and first < _span(o)[1]
+                and _span(o)[0] < first + minutes
+            ]
+            if clashes:
+                raise OverlapError("block overlaps: " + "; ".join(clashes))
+
+        area = (data.area.value if data.area else None) if "area" in sent else block.area
+        link_input = schemas.BlockIn(
+            start_time=start,
+            end_time=end,
+            action=block.action,
+            area=TutorArea(area) if area else None,
+            topic_slugs=data.topic_slugs,
+            attempt_ids=data.attempt_ids,
+        )
+        ((topics, attempts),) = self._resolve_links([link_input], [block])
+
+        now = now_utc()
+        events: list[BlockCompleted | BlockSkipped] = []
+        if target != current:
+            block.status = target
+            if target == BlockStatus.PLANNED:
+                block.actual_start = None
+                block.actual_end = None
+                block.actual_minutes = None
+                block.status_note = None
+                block.skip_reason = None
+                block.skip_note = None
+            elif target == BlockStatus.SKIPPED:
+                block.skip_reason = SkipReason.OTHER
+                block.skip_note = data.status_note if "status_note" in sent else block.status_note
+                events.append(
+                    BlockSkipped(
+                        block_id=block.id,
+                        plan_id=plan.id,
+                        track_key=block.track_key,
+                        reason=SkipReason.OTHER,
+                        note=block.skip_note,
+                        planned_minutes=block.planned_minutes,
+                        day_key=plan.day_key,
+                    )
+                )
+            else:
+                block.actual_end = block.actual_end or now
+                block.actual_start = block.actual_start or min(
+                    self._planned_datetime(plan, block.start_time), block.actual_end
+                )
+                events.append(
+                    BlockCompleted(
+                        block_id=block.id,
+                        plan_id=plan.id,
+                        track_key=block.track_key,
+                        planned_minutes=block.planned_minutes,
+                        actual_minutes=block.actual_minutes or 0,
+                        partial=target == BlockStatus.PARTIAL,
+                        day_key=plan.day_key,
+                    )
+                )
+        if "status_note" in sent:
+            block.status_note = data.status_note
+        if "notes" in sent:
+            block.notes = data.notes
+        if data.action is not None:
+            block.action = data.action
+        if data.optional is not None:
+            block.optional = data.optional
+        if data.priority is not None:
+            block.priority = data.priority
+        if "area" in sent:
+            block.area = area
+        if "mode" in sent:
+            block.mode = data.mode.value if data.mode else None
+        if data.start_time is not None or data.end_time is not None:
+            block.start_time = start
+            block.end_time = end
+            block.planned_minutes = minutes
+        self._apply_links(block, topics, attempts)
+        block.updated_at = now
+        self.session.flush()
+        _renumber(sorted(plan.blocks, key=_logical_order_key))
+        _refresh_plan_status(plan)
+        _touch(plan, now)
+        self.session.commit()
+        for event in events:
+            bus.publish(event)
+        return _to_out(block)
+
+    def _find_slot(
+        self, block: PlanBlock, target: Plan | None, source: Plan, to_day: DayKey
+    ) -> tuple[time, time]:
+        """The block's own slot when free, else the first free slot of the same length."""
+        length = block.planned_minutes
+        live = [_span(b) for b in (target.blocks if target else []) if b.status in LIVE_STATUSES]
+        floor = 0
+        if to_day == today_key():
+            floor = -(-_logical_minute(now_local().time()) // SLOT_STEP_MINUTES) * SLOT_STEP_MINUTES
+
+        def free(first: int) -> bool:
+            return all(not (first < e and s < first + length) for s, e in live)
+
+        own = _logical_minute(block.start_time)
+        if own >= floor and free(own):
+            return block.start_time, block.end_time
+        window = self._window(target if target is not None else source)
+        cursor = max(_logical_minute(window.start), floor)
+        cursor = -(-cursor // SLOT_STEP_MINUTES) * SLOT_STEP_MINUTES
+        end_limit = _logical_minute(window.end)
+        while cursor + length <= end_limit:
+            if free(cursor):
+                return _time_from_logical(cursor), _time_from_logical(cursor + length)
+            cursor += SLOT_STEP_MINUTES
+        raise BlockStateError(f"no free slot of {length} minutes on {to_day}")
+
+    def _move_one(
+        self,
+        block: PlanBlock,
+        to_day: DayKey,
+        start: time | None,
+        end: time | None,
+        now: datetime,
+        created_plans: list[Plan],
+    ) -> PlanBlock:
+        """Copy `block` to `to_day` and mark the original; no commit. Raises before changing
+        anything when the block cannot be moved or placed."""
+        source = block.plan
+        if to_day == source.day_key:
+            raise ValueError("to_day_key must differ from the block's day")
+        if block.status not in (BlockStatus.PLANNED, BlockStatus.PARTIAL):
+            raise BlockStateError(
+                f"block {block.id} is {block.status.value}: only planned and partial blocks "
+                "can be moved"
+            )
+        if block.kind not in WORK_BLOCK_KINDS:
+            raise BlockStateError("breaks and meals are not carried over")
+        if block.moved_to_block_id is not None:
+            raise BlockStateError(f"block {block.id} was already carried over")
+        if (start is None) != (end is None):
+            raise ValueError("start_time and end_time must be given together")
+        target = self._plan_for_day(to_day)
+        if start is not None and end is not None:
+            first, last = _span_of(start, end)
+            clashes = [
+                f"{_label(start, end, block.action)} ↔ "
+                f"{_label(o.start_time, o.end_time, o.action, o.status)}"
+                for o in (target.blocks if target else [])
+                if o.status in LIVE_STATUSES and first < _span(o)[1] and _span(o)[0] < last
+            ]
+            if clashes:
+                raise OverlapError("block overlaps: " + "; ".join(clashes))
+            new_start, new_end, minutes = start, end, last - first
+        else:
+            new_start, new_end = self._find_slot(block, target, source, to_day)
+            minutes = block.planned_minutes
+        if target is None:
+            target = Plan(
+                day_key=to_day,
+                status=PlanStatus.DRAFT,
+                source=PlanSource.CARRYOVER,
+                available_minutes=PrefsService(self.session).budget_minutes(weekday(to_day)),
+                work_window_start=source.work_window_start,
+                hard_stop=source.hard_stop,
+                revision=0,
+                created_at=now,
+                updated_at=now,
+            )
+            self.session.add(target)
+            created_plans.append(target)
+        copy = PlanBlock(
+            start_time=new_start,
+            end_time=new_end,
+            planned_minutes=minutes,
+            track_key=block.track_key,
+            action=block.action,
+            place=block.place,
+            kind=block.kind,
+            preset=block.preset,
+            status=BlockStatus.PLANNED,
+            review_item_ids=list(block.review_item_ids or []),
+            notes=block.notes,
+            area=block.area,
+            mode=block.mode,
+            optional=block.optional,
+            priority=block.priority,
+            created_at=now,
+            updated_at=now,
+        )
+        target.blocks.append(copy)
+        for t in block.topics:
+            copy.topics.append(PlanBlockTopic(area=t.area, topic_slug=t.topic_slug))
+        for i in block.items:
+            copy.items.append(PlanBlockItem(attempt_id=i.attempt_id))
+        self.session.flush()
+        block.moved_to_block_id = copy.id
+        if block.status == BlockStatus.PLANNED:
+            block.status = BlockStatus.MOVED
+        else:
+            block.status_note = f"remainder moved to {to_day}"
+        block.updated_at = now
+        _renumber(sorted(target.blocks, key=_logical_order_key))
+        for plan in (source, target):
+            _refresh_plan_status(plan)
+            _touch(plan, now)
+        return copy
+
+    def move_block(self, block_id: int, data: schemas.BlockMove) -> schemas.MoveResult:
+        block = self._block(block_id)
+        if block.status == BlockStatus.ACTIVE:
+            self._reconcile(block.plan)
+        now = now_utc()
+        created: list[Plan] = []
+        try:
+            copy = self._move_one(
+                block,
+                self._resolve_day(data.to_day_key),
+                data.start_time,
+                data.end_time,
+                now,
+                created,
+            )
+            self.session.commit()
+        except Exception:
+            self.session.rollback()
+            raise
+        self._publish_created(created)
+        return schemas.MoveResult(original=_to_out(block), moved_to=_to_out(copy))
+
+    @staticmethod
+    def _publish_created(plans: list[Plan]) -> None:
+        for plan in plans:
+            bus.publish(
+                PlanCreated(
+                    plan_id=plan.id,
+                    day_key=plan.day_key,
+                    source=plan.source.value,
+                    blocks=len(plan.blocks),
+                    planned_minutes=sum(b.planned_minutes for b in plan.blocks),
+                )
+            )
+
+    def carry_over(self, data: schemas.CarryOverRequest) -> schemas.CarryOverResult:
+        """`move_block` for every planned/partial work block of `from_day_key`."""
+        from_day = self._resolve_day(data.from_day_key)
+        to_day = self._resolve_day(data.to_day_key)
+        if from_day == to_day:
+            raise ValueError("from_day_key and to_day_key must differ")
+        source = self._plan_for_day(from_day)
+        if source is None:
+            raise PlanNotFoundError(f"no plan for {from_day}")
+        self._reconcile(source)
+        now = now_utc()
+        created: list[Plan] = []
+        moved: list[tuple[PlanBlock, PlanBlock]] = []
+        unmoved: list[schemas.UnmovedBlock] = []
+        try:
+            for block in _ordered(list(source.blocks)):
+                if (
+                    block.status not in (BlockStatus.PLANNED, BlockStatus.PARTIAL)
+                    or block.kind not in WORK_BLOCK_KINDS
+                    or block.moved_to_block_id is not None
+                ):
+                    continue
+                try:
+                    copy = self._move_one(block, to_day, None, None, now, created)
+                except BlockStateError as exc:
+                    unmoved.append(schemas.UnmovedBlock(block=_to_out(block), reason=str(exc)))
+                else:
+                    moved.append((block, copy))
+            self.session.commit()
+        except Exception:
+            self.session.rollback()
+            raise
+        self._publish_created(created)
+        target = self._plan_for_day(to_day)
+        return schemas.CarryOverResult(
+            from_day_key=from_day,
+            to_day_key=to_day,
+            moved=[schemas.MoveResult(original=_to_out(o), moved_to=_to_out(c)) for o, c in moved],
+            unmoved=unmoved,
+            plan=_plan_out(target) if target is not None else None,
+        )
+
+    def export_day(self, day_key: DayKey | None = None) -> list[schemas.CalendarEvent]:
+        """One calendar event per work-kind block (the sync seam; nothing calls it yet)."""
+        plan = self._plan_for_day(self._resolve_day(day_key))
+        if plan is None:
+            return []
+        events: list[schemas.CalendarEvent] = []
+        for block in _ordered(list(plan.blocks)):
+            if block.kind not in WORK_BLOCK_KINDS:
+                continue
+            local_date = _block_calendar_date(parse_day_key(plan.day_key), block.start_time)
+            start = datetime.combine(local_date, block.start_time, tzinfo=tz())
+            events.append(
+                schemas.CalendarEvent(
+                    uid=f"focusos-block-{block.id}",
+                    block_id=block.id,
+                    external_id=block.external_id,
+                    start=start,
+                    end=start + timedelta(minutes=block.planned_minutes),
+                    title=block.action,
+                    description=block.notes,
+                    kind=block.kind,
+                    status=block.status,
+                )
+            )
+        return events
 
     # --- M2 ---------------------------------------------------------------------
     def generate_draft(self, data: schemas.GenerateRequest) -> schemas.GenerateResult:
@@ -816,16 +1788,18 @@ def _apply_session_outcome(
     planned with NO credit, so it must be redone or skipped with an honest reason."""
     plan = block.plan
     block.updated_at = now
-    plan.updated_at = now
+    _touch(plan, now)
     if outcome == SessionOutcome.ABANDONED:
         block.status = BlockStatus.PLANNED
         block.session_id = None
         block.actual_minutes = None
+        block.actual_start = None
         _refresh_plan_status(plan)
         return None
     partial = outcome == SessionOutcome.PARTIAL
     block.status = BlockStatus.PARTIAL if partial else BlockStatus.DONE
     block.actual_minutes = actual_minutes
+    block.actual_end = block.actual_end or now
     _refresh_plan_status(plan)
     return BlockCompleted(
         block_id=block.id,
@@ -860,6 +1834,96 @@ def on_session_completed(event: SessionCompleted) -> None:
         )
 
 
+def on_tutor_session_started(event: TutorSessionStarted) -> None:
+    """The linked block becomes active (from planned/partial) and gets `actual_start`; other
+    statuses only get `actual_start`. Own session; never raises."""
+    if event.plan_block_id is None:
+        return
+    try:
+        with session_factory()() as session:
+            block = session.get(PlanBlock, event.plan_block_id)
+            if block is None:
+                return
+            now = now_utc()
+            block.actual_start = block.actual_start or now
+            if block.status in (BlockStatus.PLANNED, BlockStatus.PARTIAL):
+                block.status = BlockStatus.ACTIVE
+            block.updated_at = now
+            _refresh_plan_status(block.plan)
+            _touch(block.plan, now)
+            session.commit()
+    except Exception:
+        logger.exception(
+            "planner: TutorSessionStarted handler failed for block %s", event.plan_block_id
+        )
+
+
+def on_tutor_session_ended(event: TutorSessionEnded) -> None:
+    """Closes an active block (no running focus session) as `block_status` (default done) and
+    records `actual_end` / `actual_minutes`. Own session; never raises."""
+    if event.plan_block_id is None:
+        return
+    try:
+        outgoing: BlockCompleted | BlockSkipped | None = None
+        with session_factory()() as session:
+            block = session.get(PlanBlock, event.plan_block_id)
+            if block is None or block.status != BlockStatus.ACTIVE:
+                return
+            service = PlannerService(session)
+            if service._focus_session_running(block):
+                return
+            plan = block.plan
+            now = now_utc()
+            ended = ensure_utc(event.ended_at) if event.ended_at is not None else now
+            minutes = 0
+            try:
+                started = TutorService(session).get_session(event.session_id).started_at
+                minutes = max(0, round((ended - ensure_utc(started)).total_seconds() / 60))
+                block.actual_start = block.actual_start or ensure_utc(started)
+            except LookupError:
+                pass
+            wanted = event.block_status if event.block_status in _ENDED_STATUSES else "done"
+            block.status = BlockStatus(wanted)
+            block.actual_end = ended
+            block.actual_minutes = (block.actual_minutes or 0) + minutes
+            block.updated_at = now
+            if block.status == BlockStatus.SKIPPED:
+                block.skip_reason = SkipReason.OTHER
+                outgoing = BlockSkipped(
+                    block_id=block.id,
+                    plan_id=plan.id,
+                    track_key=block.track_key,
+                    reason=SkipReason.OTHER,
+                    note=block.skip_note,
+                    planned_minutes=block.planned_minutes,
+                    day_key=plan.day_key,
+                )
+            else:
+                outgoing = BlockCompleted(
+                    block_id=block.id,
+                    plan_id=plan.id,
+                    track_key=block.track_key,
+                    planned_minutes=block.planned_minutes,
+                    actual_minutes=block.actual_minutes,
+                    partial=block.status == BlockStatus.PARTIAL,
+                    day_key=plan.day_key,
+                )
+            _refresh_plan_status(plan)
+            _touch(plan, now)
+            session.commit()
+        if outgoing is not None:
+            bus.publish(outgoing)
+    except Exception:
+        logger.exception(
+            "planner: TutorSessionEnded handler failed for block %s", event.plan_block_id
+        )
+
+
+_ENDED_STATUSES = frozenset({"done", "partial", "skipped"})
+
+
 def register_events(bus: EventBus) -> None:
-    """Subscribes to SessionCompleted to mark the linked block done/partial. M1."""
+    """Subscribes to SessionCompleted and the tutor session start/end events."""
     bus.subscribe(SessionCompleted, on_session_completed)
+    bus.subscribe(TutorSessionStarted, on_tutor_session_started)
+    bus.subscribe(TutorSessionEnded, on_tutor_session_ended)
