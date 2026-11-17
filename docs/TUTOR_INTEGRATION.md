@@ -243,3 +243,14 @@ time_seconds?, is_variant_of?, error_tags[], notes?, attempted_at?}]}`.
    session is open; call start_session first" when there is none. The API gained the matching
    `GET /tutor/sessions/current`, `POST /tutor/sessions/current/end` and an optional `session_id` on
    `POST /tutor/attempts`; no table changed.
+10. **Day plans live in the planner, not in sessions (2026-11-17).** Plans written by a chat used to be
+    stored as a session's `next_session_plan`, which created empty "planning only" sessions (two
+    duplicates on 2026-11-16) and showed up nowhere by date. `set_day_plan` / `get_day_plan` /
+    `update_block` / `move_block` / `carry_over` write and read the app's existing day plan (one per
+    date, enforced by the database), the Today page shows it with a date picker, and `start_session`
+    takes a `block_id` so the plan and the real sessions stay in sync (`end_session` closes the block
+    with `block_status`). `delete_session` removes empty sessions only. The spec's `day_plans` /
+    `plan_blocks` tables map onto the planner's `plans` / `plan_blocks`: "study" is the planner's
+    `focus` kind, "in_progress" is `active`, a block's `title` is its `action`, and work blocks carry a
+    FocusOS `track_key` (derived from the area when omitted) so they can also start the app's focus
+    timer. `next_session_plan` remains for tutoring notes only.
