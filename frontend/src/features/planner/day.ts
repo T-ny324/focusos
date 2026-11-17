@@ -107,11 +107,25 @@ export function lateSuggestionText(titles: string[]): string {
   return `Running late — consider skipping the optional blocks: ${titles.join(', ')}`
 }
 
-/** Work-kind blocks that a carry-over would move (planned or partial). */
-export function carryableBlocks(blocks: Pick<DayBlockOut, 'kind' | 'status'>[]): number {
-  return blocks.filter(
-    (b) => isWorkKind(b.kind) && (b.status === 'planned' || b.status === 'partial'),
-  ).length
+/** Mirrors the backend's MIN_REMAINDER_MINUTES: a partial block with less left is not carried. */
+export const MIN_REMAINDER_MINUTES = 5
+
+export type CarryableBlock = Pick<
+  DayBlockOut,
+  'kind' | 'status' | 'planned_minutes' | 'actual_minutes' | 'moved_to_block_id'
+>
+
+/**
+ * Work-kind blocks a carry-over would move: planned ones, and partial ones with at least 5
+ * minutes of their planned time left that were not carried over already.
+ */
+export function carryableBlocks(blocks: CarryableBlock[]): number {
+  return blocks.filter((b) => {
+    if (!isWorkKind(b.kind) || b.moved_to_block_id !== null) return false
+    if (b.status === 'planned') return true
+    if (b.status !== 'partial') return false
+    return b.planned_minutes - (b.actual_minutes ?? 0) >= MIN_REMAINDER_MINUTES
+  }).length
 }
 
 /** The time after which unfinished work should be carried over: plan hard stop, else window end. */
@@ -121,7 +135,7 @@ export function carryOverCutoff(view: Pick<DayPlanView, 'hard_stop' | 'window'>)
 
 export function carryOverVisible(
   view: Pick<DayPlanView, 'is_today' | 'exists' | 'hard_stop' | 'window'> & {
-    blocks: Pick<DayBlockOut, 'kind' | 'status'>[]
+    blocks: CarryableBlock[]
   },
   now: string,
 ): boolean {
@@ -254,7 +268,7 @@ export function canUndo(b: ActionBlock): boolean {
  */
 export function carryOverTarget(
   view: Pick<DayPlanView, 'day_key' | 'is_today' | 'exists' | 'hard_stop' | 'window'> & {
-    blocks: Pick<DayBlockOut, 'kind' | 'status'>[]
+    blocks: CarryableBlock[]
   },
   today: string,
   now: string,

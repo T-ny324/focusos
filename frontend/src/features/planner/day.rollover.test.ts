@@ -3,6 +3,7 @@ import {
   canMove,
   canUndo,
   carryOverTarget,
+  carryableBlocks,
   carryOverVisible,
   lateSuggestion,
   logicalMinutes,
@@ -48,7 +49,15 @@ describe('rollover-aware clock (times before 04:00 end the logical day)', () => 
       exists: true,
       hard_stop: '20:30:00',
       window: { start: '09:00:00', end: '23:00:00', from_plan: true },
-      blocks: [{ kind: 'focus', status: 'planned' }],
+      blocks: [
+        {
+          kind: 'focus',
+          status: 'planned',
+          planned_minutes: 60,
+          actual_minutes: null,
+          moved_to_block_id: null,
+        },
+      ],
     } as const
     expect(carryOverVisible({ ...view, blocks: [...view.blocks] }, '00:28')).toBe(true)
     expect(carryOverVisible({ ...view, blocks: [...view.blocks] }, '20:00')).toBe(false)
@@ -72,7 +81,15 @@ describe('carry-over target and move/undo predicates (reviewer fixes)', () => {
     exists: true,
     hard_stop: '20:30:00',
     window: { start: '09:00:00', end: '23:00:00', from_plan: true },
-    blocks: [{ kind: 'focus' as const, status: 'planned' as const }],
+    blocks: [
+      {
+        kind: 'focus' as const,
+        status: 'planned' as const,
+        planned_minutes: 60,
+        actual_minutes: null,
+        moved_to_block_id: null,
+      },
+    ],
   }
   it('today goes to tomorrow after the cutoff, a past day goes to today', () => {
     const today = { ...base, day_key: '2026-11-17', is_today: true, blocks: [...base.blocks] }
@@ -85,13 +102,17 @@ describe('carry-over target and move/undo predicates (reviewer fixes)', () => {
     expect(
       carryOverTarget({ ...past, exists: false, blocks: [] }, '2026-11-17', '09:00'),
     ).toBeNull()
-    expect(
-      carryOverTarget(
-        { ...past, blocks: [{ kind: 'break', status: 'planned' }] },
-        '2026-11-17',
-        '09:00',
-      ),
-    ).toBeNull()
+    const brk = { ...base.blocks[0], kind: 'break' as const }
+    expect(carryOverTarget({ ...past, blocks: [brk] }, '2026-11-17', '09:00')).toBeNull()
+    // a partial block that already overran its planned time has nothing to carry
+    const overran = { ...base.blocks[0], status: 'partial' as const, actual_minutes: 66 }
+    expect(carryOverTarget({ ...past, blocks: [overran] }, '2026-11-17', '09:00')).toBeNull()
+    const halfDone = { ...base.blocks[0], status: 'partial' as const, actual_minutes: 20 }
+    expect(carryOverTarget({ ...past, blocks: [halfDone] }, '2026-11-17', '09:00')).toEqual({
+      to: '2026-11-17',
+      count: 1,
+    })
+    expect(carryableBlocks([{ ...halfDone, moved_to_block_id: 3 }])).toBe(0)
   })
 
   it('partial blocks can be moved until carried over, and undo is refused after', () => {
