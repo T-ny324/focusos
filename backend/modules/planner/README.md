@@ -178,3 +178,129 @@ list[BlockIn]` (no DB), then `save_plan(..., source=RULE)`; every block is `plan
 
 ### Delete a plan
 `DELETE /plan?day_key=` removes the day's plan and every block, history included (the explicit "start over"). 404 when there is no plan; 409 while a block is active (finish its session first).
+
+## Day plans (2026-11): the chat's plan tools and the Today view
+A Claude chat used to store a day's schedule as a tutor session's `next_session_plan`, which created
+empty "planning only" sessions and duplicates. The plan now lives here: **one plan per `day_key`**
+(the unique column), written in one idempotent call, shown on Today by date, with per-block status,
+links to tutor topics / due items / tutor sessions, and carry-over. Everything below extends the
+existing tables; `plans` and `plan_blocks` are the spec's `day_plans` / `plan_blocks`.
+
+### Vocabulary
+- A block's **title** is `action`; its detailed instructions (targets, checks, what to say aloud) are
+  `notes` (≤ 4000 chars, rendered with code spans in the UI).
+- **Kinds**: `focus` (= the spec's "study"), `review`, `habit`, `admin`, `project` are **work kinds**
+  (`core.types.WORK_BLOCK_KINDS`); `break`, `meal`, `unavailable`, `stop` are not.
+- **Statuses**: `planned`, `active` (= "in progress": a focus or tutor session is running on it),
+  `done`, `partial`, `skipped`, `moved` (carried over; `moved_to_block_id` points at the copy).
+- `area` (Prob/Stats/Fin/Code) and `mode` (tutor session modes) are the tutor's vocabulary, case-
+  insensitive on input (`tutor.schemas.Area` / `Mode`).
+- `optional` (cut first when the day overruns), `priority` 1–3 (1 = must do), `status_note`,
+  `actual_start` / `actual_end` (UTC, filled from sessions or when a terminal status is set),
+  `external_id` (calendar-sync seam, never written in v1).
+- **Plan header**: `summary`, `work_window_start`, `hard_stop`, `deferred_notes`, `revision` (+1 on
+  every change to the plan or its blocks), `source` gains `chat` and `carryover` (`manual` = app).
+
+### Tables (additions)
+- `plans`: `summary` String(300) null, `work_window_start` Time null, `hard_stop` Time null,
+  `deferred_notes` Text null, `revision` int not null default 0.
+- `plan_blocks`: `track_key` becomes **nullable**; new `notes` Text, `area` String(8), `mode`
+  String(16), `optional` bool default false, `priority` int default 2, `status_note` String(300),
+  `moved_to_block_id` int, `actual_start` / `actual_end` UTCDateTime, `external_id` String(120) — all
+  nullable except `optional`/`priority`.
+- `plan_block_topics(id, block_id FK cascade, area String(8), topic_slug String(80))`, unique
+  (block_id, area, topic_slug). Strings, not FKs: no foreign keys cross module boundaries.
+- `plan_block_items(id, block_id FK cascade, attempt_id int)`, unique (block_id, attempt_id).
+- Tutor sessions link back through `tutor_sessions.plan_block_id` (tutor module), read with
+  `TutorService.sessions_for_blocks`.
+
+### Track rule
+Work-kind blocks need a `track_key`. When omitted it is derived: `admin` → `applications`; else by
+`area`: Prob/Stats → `probability`, Fin → `brainteasers`, Code → `leetcode`, but Code with any topic
+slug starting `ml-` → `ml_pipelines`. A derived track must exist and be active, otherwise
+`ValueError` (422) naming the active track keys ("track_key is required for <kind> blocks; active
+tracks: …"). Non-work kinds must have no track (a given one is dropped with a warning). Unknown
+`track_key` → `TrackNotFoundError` (404) as before.
+
+### Endpoints (additions, prefix `/api/planner`)
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/day?day_key=` | `DayPlanView`; defaults to today; **never 404**: `exists=false` with the due items in `coverage.unscheduled` when there is no plan |
+| PUT | `/day` | `DayPlanSet` → `DayPlanView` (200; `warnings` filled). 409 overlap with kept blocks / stale `expected_revision` (see below); 422 validation; 404 unknown track |
+| GET | `/blocks/{id}` | `BlockOut`; 404 |
+| PATCH | `/blocks/{id}` | `BlockUpdate` → `BlockOut`; 409 overlap or illegal status change; 422 bad times |
+| POST | `/blocks/{id}/move` | `BlockMove` → `MoveResult`; 409 block not movable / no free slot; 422 same day or bad times |
+| POST | `/day/carry-over` | `CarryOverRequest` → `CarryOverResult`; 404 no source plan; 422 same day |
+| GET | `/day/export?day_key=` | `list[CalendarEvent]` (the calendar-sync seam; `[]` without a plan) |
+
+The 409 for a stale revision carries a structured detail:
+`{"error": "revision_mismatch", "message": "...", "current_revision": N, "plan": <DayPlanView>}`.
+Overlap conflicts: `{"error": "overlap", "message": "<lists each conflict as 'HH:MM–HH:MM title ↔
+HH:MM–HH:MM title (status)'>"}`. Other 409s keep a plain string detail.
+
+### Rules
+- **set_day (`PUT /day`)** — idempotent replace. Upserts the plan row (header fields given replace
+  the stored ones; `None` keeps them), then **replaces every block whose status is `planned`** and
+  keeps the others (`active`, `done`, `partial`, `skipped`, `moved`). A plan that does not exist is
+  created with `source` (default `chat`) and `available_minutes` from prefs. Validation (whole call
+  rejected, 422): `end <= start` (same `_validate_times` rule as `save_plan`), two new blocks
+  overlapping, unknown topic slug (message lists them), unknown attempt id (message lists them),
+  `day_key` more than 60 days in the past, `work_window_start >= hard_stop`. **Overlap with a kept
+  block that is `active`/`done`/`partial` → 409** listing the conflicts; kept `skipped`/`moved` blocks
+  do not block the slot (they will not happen). Warnings (accepted, returned in `warnings`): a block
+  outside `work_window_start`–`hard_stop` ("HH:MM–HH:MM <title> is outside the work window" /
+  "… ends after the 20:30 hard stop"), an attempt id in more than one block, a track given on a
+  non-work kind. `expected_revision` set and ≠ the plan's revision → 409 revision_mismatch **before
+  anything is written**. Blocks are renumbered by start time; `revision += 1`; `PlanCreated` only
+  when the row is new. Touching blocks (`id` given) is not part of this call: ids are ignored.
+- **Links**: `topic_slugs` resolve through `TutorService.resolve_topic_slug(ref, block.area)` (so a
+  bare slug is looked up in the block's area first); `attempt_ids` through `attempts_by_ids` (all
+  must exist). On `save_plan` edits, `None` keeps a block's existing links, a list replaces them.
+- **day_view (`GET /day`)**: `blocks` in plan order with `topics` (name + mastery level from
+  `TutorService.mastery()`; inactive topics show level 0 "Unseen"), `items` (`due` = `next_due <=
+  day_key` and not superseded; `covered` = superseded by an attempt whose `session_id` is one of the
+  block's linked tutor sessions), `tutor_sessions`, `outside_window` / `after_hard_stop`.
+  `current_block_id` = the block whose [start, end) covers now (local) when `day_key` is today, else
+  null (a `moved`/`skipped` block never counts). `window` = the plan's `work_window_start`/`hard_stop`
+  when both set, else prefs `plan_window` (`from_plan=false`). **coverage**: due items as of the
+  day (`TutorService.due_items(day_key)`); `scheduled` = those linked to any block of the plan;
+  `covered` = linked items re-logged as above; `unscheduled` = due items linked nowhere.
+  **totals**: planned minutes of work-kind blocks not `skipped`/`moved`, by area and by kind;
+  `done_minutes` = `actual_minutes` of done + partial blocks. No plan → `exists=false`, empty
+  blocks/totals, coverage still computed (everything unscheduled).
+- **update_block (`PATCH /blocks/{id}`)**: only sent fields change. Times: same validation as
+  save_plan plus no overlap with another live (planned/active/done/partial) block of the plan (409).
+  `status`: `done`/`partial`/`skipped` from `planned`/`active`/`partial`; `planned` from
+  `done`/`partial`/`skipped` (undo); an `active` block with a running focus session → 409 ("finish
+  its session first"); `skipped` sets `skip_reason=other` and `skip_note=status_note`, publishes
+  `BlockSkipped`; `done`/`partial` fill `actual_end` if empty (and `actual_start` if empty) and
+  publish `BlockCompleted` (`actual_minutes` left as is, 0 → planned minutes is **not** assumed);
+  `planned` clears `actual_*`, `status_note`, skip fields. Plan status refreshed, `revision += 1`.
+- **move_block (`POST /blocks/{id}/move`)**: `planned` and `partial` blocks only (409 otherwise;
+  non-work kinds → 409 "breaks and meals are not carried over"). Creates a copy on `to_day_key`
+  (action, kind, track, area, mode, notes, optional, priority, preset, place, topics, items; no
+  sessions, `status=planned`), creating that plan with `source=carryover` (and the source plan's
+  window) when missing. Time: the given `start`/`end`, else the block's own slot if free, else the
+  **first free slot of the same length** inside the target window (plan window, else prefs
+  `plan_window`), 5-minute steps, not overlapping live blocks, and — when the target is today — not
+  before now; none → 409 "no free slot". The original: `planned` → `moved` + `moved_to_block_id`;
+  `partial` → stays `partial` (its done half counts) with `moved_to_block_id` and `status_note`
+  "remainder moved to <day>". Both plans `revision += 1`.
+- **carry_over (`POST /day/carry-over`)**: `move_block` for every `planned`/`partial` work-kind
+  block of `from_day_key`, in plan order; blocks that cannot be placed are returned in `unmoved`
+  with the reason, the rest in `moved`. 404 without a source plan; 422 when the days are equal.
+- **Tutor session handlers** (`register_events`): `TutorSessionStarted` with a `plan_block_id` →
+  that block `active` (from `planned`/`partial`) with `actual_start` set if empty; other statuses
+  only get `actual_start`. `TutorSessionEnded` with a `plan_block_id` → if the block is `active`
+  **and has no running focus session**: status = `block_status` or `done`, `actual_end` =
+  `ended_at`, `actual_minutes += round(session duration)`; `skipped` as in update_block;
+  `BlockCompleted` published for done/partial. Not `active` → ignored. Own session; never raise.
+  The focus-session path (`start_block` / `SessionCompleted`) is unchanged.
+- **next_block / `s`**: only work-kind blocks (those with a track) are candidates; a planned break
+  or meal is never "the next block". `start_block` on a trackless block → 409.
+- **save_plan** (the editor): unchanged semantics; accepts the new fields, derives tracks by the
+  track rule, preserves links when `topic_slugs`/`attempt_ids` are null, `revision += 1`.
+- **Plans don't change mastery**: only attempts and sessions do. Nothing here writes to tutor.
+- **export_day(day_key) → list[CalendarEvent]**: one event per work-kind block (local start/end as
+  aware datetimes, `uid=f"focusos-block-{id}"`). Seam for Google/iCal sync; nothing calls it yet
+  except `GET /day/export`.

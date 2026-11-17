@@ -61,7 +61,7 @@ def test_end_session_event_carries_block_status_and_end_time(
 def test_end_session_default_block_status_is_none(svc: TutorService) -> None:
     sid = svc.start_session(TutorSessionMode.REVIEW, "r").id
     svc.end_session(sid)
-    e = [x for x in bus.published if isinstance(x, TutorSessionEnded)][0]
+    e = next(x for x in bus.published if isinstance(x, TutorSessionEnded))
     assert e.block_status is None and e.plan_block_id is None and e.ended_at == NOW
 
 
