@@ -1,5 +1,5 @@
 /** Pure helpers for the day-plan (Today) view. No React, no DOM. Unit-tested in day.test.ts. */
-import { parseHHMM } from '@/lib/time'
+import { DEFAULT_ROLLOVER_HOUR, parseHHMM } from '@/lib/time'
 import { hhmm, isWorkKind, shiftDayKey } from './plan'
 import type {
   BlockKind,
@@ -21,6 +21,15 @@ export function tomorrowKey(dayKey: string): string {
   return shiftDayKey(dayKey, 1)
 }
 
+/**
+ * Minutes of a wall-clock time inside the logical day: times before the 04:00 rollover belong to
+ * the END of the day (00:28 → 24:28), mirroring the backend's `_logical_minute`.
+ */
+export function logicalMinutes(value: string): number {
+  const m = parseHHMM(hhmm(value))
+  return m < DEFAULT_ROLLOVER_HOUR * 60 ? m + 24 * 60 : m
+}
+
 /** Minutes since midnight of a Date's local wall clock → "HH:MM". */
 export function nowHHMM(date: Date): string {
   return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
@@ -28,10 +37,10 @@ export function nowHHMM(date: Date): string {
 
 /** Index of the last block whose start <= now (the now-marker goes after it); -1 = before all. */
 export function nowMarkerIndex(blocks: { start_time: string }[], now: string): number {
-  const n = parseHHMM(now)
+  const n = logicalMinutes(now)
   let idx = -1
   for (let i = 0; i < blocks.length; i++) {
-    if (parseHHMM(hhmm(blocks[i].start_time)) <= n) idx = i
+    if (logicalMinutes(blocks[i].start_time) <= n) idx = i
   }
   return idx
 }
@@ -74,7 +83,7 @@ function referenceBlock<T extends LateBlock>(
  * those optional blocks (or null). Suggestion only; nothing changes automatically.
  */
 export function lateSuggestion(
-  view: Pick<DayPlanView, 'is_today' | 'blocks' | 'current_block_id'>,
+  view: { is_today: boolean; current_block_id: number | null; blocks: LateBlock[] },
   now: string,
 ): string[] | null {
   if (!view.is_today) return null
@@ -82,14 +91,14 @@ export function lateSuggestion(
   if (!ref) return null
   const { block } = ref
   if (block.status !== 'planned' && block.status !== 'active') return null
-  if (parseHHMM(now) <= parseHHMM(hhmm(block.end_time)) + LATE_GRACE_MINUTES) return null
-  const refStart = parseHHMM(hhmm(block.start_time))
+  if (logicalMinutes(now) <= logicalMinutes(block.end_time) + LATE_GRACE_MINUTES) return null
+  const refStart = logicalMinutes(block.start_time)
   const optional = view.blocks.filter(
     (b) =>
       b.optional &&
       b.status === 'planned' &&
       b.id !== block.id &&
-      parseHHMM(hhmm(b.start_time)) >= refStart,
+      logicalMinutes(b.start_time) >= refStart,
   )
   return optional.length > 0 ? optional.map((b) => b.action) : null
 }
@@ -111,11 +120,13 @@ export function carryOverCutoff(view: Pick<DayPlanView, 'hard_stop' | 'window'>)
 }
 
 export function carryOverVisible(
-  view: Pick<DayPlanView, 'is_today' | 'exists' | 'blocks' | 'hard_stop' | 'window'>,
+  view: Pick<DayPlanView, 'is_today' | 'exists' | 'hard_stop' | 'window'> & {
+    blocks: Pick<DayBlockOut, 'kind' | 'status'>[]
+  },
   now: string,
 ): boolean {
   if (!view.is_today || !view.exists) return false
-  if (parseHHMM(now) < parseHHMM(carryOverCutoff(view))) return false
+  if (logicalMinutes(now) < logicalMinutes(carryOverCutoff(view))) return false
   return carryableBlocks(view.blocks) > 0
 }
 

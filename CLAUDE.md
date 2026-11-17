@@ -95,7 +95,7 @@ Applications (M2): `n` new · `↑/↓` select · `e`/Enter edit (Enter only whe
 Brain gym (M2): `space` hold-to-time · `2` +2 · `x` DNF · `n` scramble · `backspace` delete last · `a` algorithm ·
 `c` chess log. Agents: `a/r` accept/reject.
 Profile (stats radar): `n` save a snapshot (Enter saves) · Enter/Space on a table row shows that attribute's history.
-Today (day plan card): `←/→` previous/next day · `t` back to today; block actions are buttons (Start/Done/Partial/Skip/Move/Undo).
+Today (day plan card): `←/→` previous/next day · `t` back to today · `/?day=YYYY-MM-DD` opens a day; block actions are buttons (Start/Done/Partial/Skip/Move/Undo).
 
 ### Module boundaries (enforced by `scripts/check_module_boundaries.py`, part of `make check`)
 - A module imports only `backend.core.*` and other modules' `service` / `schemas`. Never `models`, `router`.
