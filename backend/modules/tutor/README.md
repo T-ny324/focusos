@@ -31,10 +31,11 @@ All datetimes in responses are Europe/London-aware (`+00:00` / `+01:00`).
 | GET | `/topics?area=&include_inactive=` | `list[TopicOut]` |
 | POST | `/topics` | `{area, name}` -> `TopicOut` 201; 409 duplicate slug |
 | PATCH | `/topics/{id}` | `{name?, active?, sort_order?}` -> `TopicOut`; 404 |
-| POST | `/sessions` | `{mode, goal}` -> `SessionOut` 201; 409 if one is open |
+| POST | `/sessions` | `{mode, goal, plan_block_id?}` -> `SessionOut` 201; 409 if one is open |
 | GET | `/sessions?n=5` | `list[SessionOut]`, newest first |
 | GET | `/sessions/{id}` | `SessionOut`; 404 |
-| POST | `/sessions/{id}/end` | `{gains?, habits_observed?, next_session_plan=[]}` -> `SessionOut`; 409 ended |
+| POST | `/sessions/{id}/end` | `{gains?, habits_observed?, next_session_plan=[], block_status?}` -> `SessionOut`; 409 ended |
+| DELETE | `/sessions/{id}` | 204; 404 unknown; **409 when the session has attempts** (only empty "planning only" sessions can go) |
 | POST | `/attempts` | `AttemptCreate` -> `AttemptOut` 201 |
 | GET | `/attempts/due?as_of=` | `list[DueItemOut]` |
 | GET | `/mastery` | `list[MasteryOut]` (active topics) |
@@ -77,8 +78,26 @@ time_seconds?, target_seconds (required, >=1), error_tags=[], notes?`. Day-key p
 - **Import**: creates an ended session (`imported=true`), attempts at `attempted_at` or `started_at + i min`,
   validated (topics, variants) before anything is written.
 
+## Planner links (2026-11)
+- `tutor_sessions.plan_block_id` (opaque int, nullable, indexed) is the planner block a session was
+  started for — the same pattern as `focus_sessions.plan_block_id`. A session belongs to at most one
+  block by construction; a block may have several sessions. The id is **not validated here** (no
+  cross-module FK): the MCP tool checks the block exists before starting.
+- `SessionEnd.block_status` (`done` | `partial` | `skipped`, optional) says how the planner should close
+  the linked block; it is only carried on the event, nothing is stored here.
+- `next_session_plan` is for *tutoring notes for the next session*. Day plans live in the planner
+  (`PUT /api/planner/day`, MCP `set_day_plan`); never create a session just to store a plan.
+- Helpers for the planner: `sessions_for_blocks(block_ids) -> dict[block_id, list[SessionOut]]`,
+  `attempts_by_ids(ids) -> list[AttemptOut]` (missing ids absent; `superseded_by` + the superseder's
+  `session_id` tell whether a scheduled item was re-logged), `resolve_topic_slug(ref, area=None)`
+  (`"hashing"`, `"Code:hashing"`, `"Code/hashing"`, or a name; a bare slug present in several areas →
+  `ValueError` naming them; unknown → `TopicNotFoundError`), `delete_session(id)`.
+
 ## Events
-Publishes none; practice publishes `QuestionLogged` for mirrored attempts. Consumes none.
+Publishes `TutorSessionStarted(session_id, day_key, plan_block_id)` after `start_session` and
+`TutorSessionEnded(session_id, day_key, attempts, plan_block_id, block_status, ended_at)` after
+`end_session` (`day_key` = the END day; not published for imports). Consumes none. Practice publishes
+`QuestionLogged` for mirrored attempts.
 
 ## Tests
 `uv run pytest backend/modules/tutor -q` (`freeze` patches `service.now_utc`).

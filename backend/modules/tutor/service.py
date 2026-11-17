@@ -22,7 +22,7 @@ from backend.core.clock import (
     shift_day,
     tz,
 )
-from backend.core.domain_events import TutorSessionEnded
+from backend.core.domain_events import TutorSessionEnded, TutorSessionStarted
 from backend.core.events import bus
 from backend.core.types import QuestionKind, QuestionOutcome
 from backend.modules.practice.schemas import QuestionCreate
@@ -133,6 +133,7 @@ def _session_out(row: TutorSession) -> schemas.SessionOut:
         next_session_plan=list(row.next_session_plan or []),
         summary=schemas.SessionSummary.model_validate(row.summary) if row.summary else None,
         imported=row.imported,
+        plan_block_id=row.plan_block_id,
     )
 
 
@@ -272,7 +273,11 @@ class TutorService:
             raise SessionNotFoundError(NO_OPEN_SESSION)
         return _session_out(row)
 
-    def start_session(self, mode: TutorSessionMode, goal: str) -> schemas.SessionOut:
+    def start_session(
+        self, mode: TutorSessionMode, goal: str, plan_block_id: int | None = None
+    ) -> schemas.SessionOut:
+        """Opens a session; publishes TutorSessionStarted (the planner marks `plan_block_id`
+        active). The block id is opaque here: the caller checks it exists."""
         open_row = self._open_row()
         if open_row is not None:
             raise SessionStateError(
@@ -285,9 +290,15 @@ class TutorService:
             started_at=now,
             day_key=day_key_for(now),
             next_session_plan=[],
+            plan_block_id=plan_block_id,
         )
         self.session.add(row)
         self.session.commit()
+        bus.publish(
+            TutorSessionStarted(
+                session_id=row.id, day_key=row.day_key, plan_block_id=row.plan_block_id
+            )
+        )
         return _session_out(row)
 
     def get_session(self, session_id: int) -> schemas.SessionOut:
@@ -307,17 +318,59 @@ class TutorService:
         gains: str | None = None,
         habits_observed: str | None = None,
         next_session_plan: list[str] | None = None,
+        block_status: schemas.BlockStatusHint | None = None,
     ) -> schemas.SessionOut:
-        """`session_id=None` ends the currently open session."""
+        """`session_id=None` ends the currently open session. `block_status` travels on the
+        TutorSessionEnded event so the planner can close the linked block accordingly."""
         row = self._get_session(session_id) if session_id is not None else self._require_open()
         if row.ended_at is not None:
             raise SessionStateError(f"session {row.id} has already ended")
-        self._finish(row, now_utc(), gains, habits_observed, next_session_plan or [])
+        ended_at = now_utc()
+        self._finish(row, ended_at, gains, habits_observed, next_session_plan or [])
         self.session.commit()
         attempts = int((row.summary or {}).get("attempts", 0))
-        ended_day = day_key_for(ensure_utc(row.ended_at or now_utc()))  # the END day, not the start
-        bus.publish(TutorSessionEnded(session_id=row.id, day_key=ended_day, attempts=attempts))
+        ended_day = day_key_for(ensure_utc(row.ended_at or ended_at))  # the END day, not the start
+        bus.publish(
+            TutorSessionEnded(
+                session_id=row.id,
+                day_key=ended_day,
+                attempts=attempts,
+                plan_block_id=row.plan_block_id,
+                block_status=block_status,
+                ended_at=ensure_utc(row.ended_at or ended_at),
+            )
+        )
         return _session_out(row)
+
+    def delete_session(self, session_id: int) -> None:
+        """Removes a session that has **no attempts** (empty "planning only" sessions). A session
+        with attempts is evidence and raises SessionStateError (409)."""
+        row = self._get_session(session_id)
+        n = self.session.scalar(
+            select(func.count(TutorAttempt.id)).where(TutorAttempt.session_id == row.id)
+        )
+        if n:
+            raise SessionStateError(
+                f"session {row.id} has {n} attempt{'s' if n != 1 else ''} and cannot be deleted"
+            )
+        self.session.delete(row)
+        self.session.commit()
+
+    def sessions_for_blocks(self, block_ids: list[int]) -> dict[int, list[schemas.SessionOut]]:
+        """Sessions started for planner blocks, keyed by block id, oldest first. Blocks without
+        sessions are absent from the result."""
+        if not block_ids:
+            return {}
+        stmt = (
+            select(TutorSession)
+            .where(TutorSession.plan_block_id.in_(block_ids))
+            .order_by(TutorSession.started_at, TutorSession.id)
+        )
+        out: dict[int, list[schemas.SessionOut]] = {}
+        for row in self.session.scalars(stmt):
+            if row.plan_block_id is not None:
+                out.setdefault(row.plan_block_id, []).append(_session_out(row))
+        return out
 
     def _finish(
         self,
@@ -509,6 +562,42 @@ class TutorService:
             )
             for a in self.session.scalars(stmt)
         ]
+
+    def attempts_by_ids(self, attempt_ids: list[int]) -> list[schemas.AttemptOut]:
+        """The attempts with these ids (missing ids are simply absent), in id order. The planner
+        uses this to validate links and to tell whether a scheduled item was re-logged
+        (`superseded_by` + the superseder's `session_id`)."""
+        ids = sorted({int(i) for i in attempt_ids})
+        if not ids:
+            return []
+        stmt = select(TutorAttempt).where(TutorAttempt.id.in_(ids)).order_by(TutorAttempt.id)
+        return [_attempt_out(a) for a in self.session.scalars(stmt)]
+
+    def resolve_topic_slug(self, ref: str, area: TutorArea | None = None) -> schemas.TopicOut:
+        """A topic by slug (or name) across areas: `"hashing"`, `"Code:hashing"`, `"Code/hashing"`.
+        A bare slug that exists in several areas needs the area prefix (or `area`), otherwise
+        ValueError; an unknown slug raises TopicNotFoundError."""
+        text = ref.strip()
+        want_area = area
+        if ":" in text or "/" in text:
+            prefix, _, rest = text.replace("/", ":").partition(":")
+            want_area = schemas.TopicCreate(area=prefix.strip(), name="x").area
+            text = rest.strip()
+        key = text.lower()
+        slug = slugify(key)
+        rows = [
+            t
+            for t in self._topic_rows(want_area, True)
+            if t.slug == key or t.slug == slug or t.name.lower() == key
+        ]
+        active = [t for t in rows if t.active]
+        rows = active or rows
+        if not rows:
+            raise TopicNotFoundError(f"unknown topic slug {ref!r} (see list_topics)")
+        if len({t.area for t in rows}) > 1:
+            areas = ", ".join(f"{t.area.value}:{t.slug}" for t in rows)
+            raise ValueError(f"topic slug {ref!r} exists in several areas; use one of: {areas}")
+        return schemas.TopicOut.model_validate(rows[0])
 
     # --- mastery --------------------------------------------------------------------
     def _mastery_out(

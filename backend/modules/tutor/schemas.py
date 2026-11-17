@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import StrEnum
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
@@ -106,12 +106,26 @@ class TopicOut(_Out):
 class SessionStart(_In):
     mode: Mode
     goal: str = Field(min_length=1)
+    plan_block_id: int | None = Field(
+        default=None,
+        description="planner block this session works on (the planner marks it active)",
+    )
+
+
+BlockStatusHint = Literal["done", "partial", "skipped"]
 
 
 class SessionEnd(_In):
     gains: str | None = None
     habits_observed: str | None = None
-    next_session_plan: list[str] = Field(default_factory=list)
+    next_session_plan: list[str] = Field(
+        default_factory=list,
+        description="tutoring notes for the next session (not a day plan: use the planner)",
+    )
+    block_status: BlockStatusHint | None = Field(
+        default=None,
+        description="how to close the linked planner block; None = the planner's default (done)",
+    )
 
 
 class SessionTopicCount(BaseModel):
@@ -143,6 +157,7 @@ class SessionOut(BaseModel):
     next_session_plan: list[str]
     summary: SessionSummary | None
     imported: bool
+    plan_block_id: int | None = None
 
 
 # --- attempts ----------------------------------------------------------------------

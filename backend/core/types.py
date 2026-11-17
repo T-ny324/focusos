@@ -64,19 +64,31 @@ class SkipReason(StrEnum):
 
 
 class BlockKind(StrEnum):
-    FOCUS = "focus"
+    FOCUS = "focus"  # study / deep work (the spec's "study")
     REVIEW = "review"  # spaced-repetition reviews
     HABIT = "habit"
-    ADMIN = "admin"  # applications, email
+    ADMIN = "admin"  # applications, email, "log & wrap"
     BREAK = "break"
+    MEAL = "meal"
+    UNAVAILABLE = "unavailable"  # out, travelling, lectures: nothing can be scheduled here
+    PROJECT = "project"
+    STOP = "stop"  # a marker block ("HARD STOP"); nothing is done in it
+
+
+WORK_BLOCK_KINDS: frozenset[BlockKind] = frozenset(
+    {BlockKind.FOCUS, BlockKind.REVIEW, BlockKind.HABIT, BlockKind.ADMIN, BlockKind.PROJECT}
+)
+"""Kinds that need a track and can start a focus session. The rest (break, meal, unavailable,
+stop) have no track, are never the "next block", and are never carried over."""
 
 
 class BlockStatus(StrEnum):
     PLANNED = "planned"
-    ACTIVE = "active"
+    ACTIVE = "active"  # in progress: a focus or tutor session is running on it
     DONE = "done"
     PARTIAL = "partial"
     SKIPPED = "skipped"
+    MOVED = "moved"  # carried over to another day; `moved_to_block_id` points at the copy
 
 
 class PlanStatus(StrEnum):
@@ -86,9 +98,11 @@ class PlanStatus(StrEnum):
 
 
 class PlanSource(StrEnum):
-    MANUAL = "manual"
+    MANUAL = "manual"  # edited in the app
     RULE = "rule"
     AGENT = "agent"
+    CHAT = "chat"  # written by a Claude chat through the MCP `set_day_plan` tool
+    CARRYOVER = "carryover"  # created by moving/carrying over blocks from another day
 
 
 class CurriculumItemKind(StrEnum):

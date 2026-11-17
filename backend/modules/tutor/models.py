@@ -38,6 +38,9 @@ class TutorSession(Base):
     next_session_plan: Mapped[list[str]] = mapped_column(JSON, default=list)
     summary: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     imported: Mapped[bool] = mapped_column(default=False)
+    # The planner block this session was started for (opaque int: no FK across modules; the
+    # planner reads it back through `TutorService.sessions_for_blocks`).
+    plan_block_id: Mapped[int | None] = mapped_column(index=True)
 
 
 class TutorAttempt(Base):

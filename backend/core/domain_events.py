@@ -6,6 +6,7 @@ Add fields freely (additive), never rename or remove without updating every cons
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 
 from backend.core.clock import DayKey, WeekKey
 from backend.core.events import DomainEvent
@@ -166,7 +167,7 @@ class BlockStarted(DomainEvent):
 class BlockCompleted(DomainEvent):
     block_id: int
     plan_id: int
-    track_key: TrackKey
+    track_key: TrackKey | None  # None for trackless kinds (break, meal, unavailable, stop)
     planned_minutes: int
     actual_minutes: int
     partial: bool
@@ -177,7 +178,7 @@ class BlockCompleted(DomainEvent):
 class BlockSkipped(DomainEvent):
     block_id: int
     plan_id: int
-    track_key: TrackKey
+    track_key: TrackKey | None  # None for trackless kinds (break, meal, unavailable, stop)
     reason: SkipReason
     note: str | None
     planned_minutes: int
@@ -210,12 +211,27 @@ class WeeklyReviewCompleted(DomainEvent):
 
 
 @dataclass(frozen=True, kw_only=True)
+class TutorSessionStarted(DomainEvent):
+    """A Claude-tutor session opened. `plan_block_id` is the planner block it was started for
+    (opaque int; the planner marks that block active)."""
+
+    session_id: int
+    day_key: DayKey
+    plan_block_id: int | None
+
+
+@dataclass(frozen=True, kw_only=True)
 class TutorSessionEnded(DomainEvent):
-    """A Claude-tutor session was closed (not published for historical imports)."""
+    """A Claude-tutor session was closed (not published for historical imports). `plan_block_id`
+    and `block_status` ("done" | "partial" | "skipped", None = the planner's default) tell the
+    planner how to close the linked block; `ended_at` is the session's end (UTC)."""
 
     session_id: int
     day_key: DayKey
     attempts: int
+    plan_block_id: int | None = None
+    block_status: str | None = None
+    ended_at: datetime | None = None
 
 
 # --- agents -------------------------------------------------------------------
@@ -249,6 +265,7 @@ ALL_EVENTS: tuple[type[DomainEvent], ...] = (
     MorningPlanDone,
     DayShutdown,
     WeeklyReviewCompleted,
+    TutorSessionStarted,
     TutorSessionEnded,
     ProposalDecided,
 )

@@ -77,7 +77,7 @@ def update_topic(topic_id: int, body: schemas.TopicUpdate, session: SessionDep) 
 @router.post("/sessions", response_model=schemas.SessionOut, status_code=201)
 def start_session(body: schemas.SessionStart, session: SessionDep) -> schemas.SessionOut:
     with _http_errors():
-        return TutorService(session).start_session(body.mode, body.goal)
+        return TutorService(session).start_session(body.mode, body.goal, body.plan_block_id)
 
 
 @router.get("/sessions", response_model=list[schemas.SessionOut])
@@ -100,7 +100,7 @@ def end_current_session(body: schemas.SessionEnd, session: SessionDep) -> schema
     """End the open session without knowing its id (409 when none is open)."""
     with _http_errors():
         return TutorService(session).end_session(
-            None, body.gains, body.habits_observed, body.next_session_plan
+            None, body.gains, body.habits_observed, body.next_session_plan, body.block_status
         )
 
 
@@ -116,8 +116,20 @@ def end_session(
 ) -> schemas.SessionOut:
     with _http_errors():
         return TutorService(session).end_session(
-            session_id, body.gains, body.habits_observed, body.next_session_plan
+            session_id,
+            body.gains,
+            body.habits_observed,
+            body.next_session_plan,
+            body.block_status,
         )
+
+
+@router.delete("/sessions/{session_id}", status_code=204)
+def delete_session(session_id: int, session: SessionDep) -> None:
+    """Delete an **empty** session (no attempts), e.g. a planning-only duplicate. 404 unknown;
+    409 when it has attempts."""
+    with _http_errors():
+        TutorService(session).delete_session(session_id)
 
 
 @router.post("/attempts", response_model=schemas.AttemptOut, status_code=201)
