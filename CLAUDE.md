@@ -29,7 +29,6 @@ scripts/install-launchd.sh    # optional: run the server at login via launchd (a
 uv run python -m backend.mcp_server            # MCP server for the Claude tutor (stdio; Claude Desktop launches it)
 uv run python scripts/tutor_smoke.py           # MCP end-to-end smoke test on a scratch instance (:8399)
 uv run python -m backend.cli tutor-import f.json   # import a tutoring session (docs/import_session.example.json)
-uv run python scripts/import_day_plan_20261117.py [--dry-run]   # one-off: 2026-11-17 plan from session #13, delete #12/#13
 ```
 Python 3.12 via uv (`.python-version`). Node 25. API docs at `/api/docs`. Config via `FOCUSOS_*` env or `.env`
 (see `.env.example`; `.env` is gitignored).
@@ -173,7 +172,7 @@ another module; they list such needs under "Needs from integration".
   were not built; move/carry-over search the window for a free slot and report what did not fit. MCP tools:
   `set_day_plan`, `get_day_plan`, `update_block`, `move_block`, `carry_over`, `delete_session` (empty sessions
   only); `start_session(block_id)` / `end_session(block_status)`; 23 tools in total.
-  `scripts/import_day_plan_20261117.py` imported session #13's plan as 2026-11-17 and deleted sessions #12/#13.
+  A one-off script (removed once run) imported session #13's plan as 2026-11-17 and deleted sessions #12/#13.
 - 2026-11-17 **Day plans review fixes.** Dropping a carried-over copy (re-plan via `set_day`, editor save, delete
   plan) restores its source (`moved` → `planned`; a `partial` source loses its link) so carried work never
   vanishes. Coverage counts covered (superseded) items back into the totals. The Today card offers a one-tap

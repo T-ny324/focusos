@@ -17,7 +17,7 @@ It describes the app the tutor logs into, the data it can read back, and the MCP
   profile (analytics, M3), agents (local LLM coach via Ollama), **tutor** (this integration).
 
 ### 2. Storage
-- **SQLite**, one file: `/Users/tony/Projects/focusos/data/focusos.db` (WAL mode). Backups in
+- **SQLite**, one file: `data/focusos.db` under the repo root (WAL mode). Backups in
   `data/backups/`. Timestamps are stored in UTC and rendered in **Europe/London**; every row that
   belongs to a day carries a `day_key` (`YYYY-MM-DD`) computed with a **04:00 rollover** (work done at
   01:00 counts for the previous day).
@@ -145,18 +145,19 @@ Interview deadlines were **not** duplicated: `add_deadline` writes to the existi
   start_session first" when there is none. Claude Desktop keeps the MCP server process alive for the
   app's lifetime, so restart Claude Desktop after server code changes.
 
-### Config (`~/Library/Application Support/Claude/claude_desktop_config.json`, already written)
+### Config (`~/Library/Application Support/Claude/claude_desktop_config.json`)
 ```json
 {
   "mcpServers": {
     "focusos": {
-      "command": "/Users/tony/.local/bin/uv",
-      "args": ["run", "--directory", "/Users/tony/Projects/focusos", "python", "-m", "backend.mcp_server"],
+      "command": "/Users/<you>/.local/bin/uv",
+      "args": ["run", "--directory", "/Users/<you>/Projects/focusos", "python", "-m", "backend.mcp_server"],
       "env": { "FOCUSOS_API_URL": "http://127.0.0.1:8321/api" }
     }
   }
 }
 ```
+Both paths must be absolute (Claude Desktop does not expand `~`); `which uv` prints the first one.
 
 ### Verify it loads
 1. Start FocusOS: `cd ~/Projects/focusos && make start` (leave it running; `scripts/install-launchd.sh` keeps it up at login).
