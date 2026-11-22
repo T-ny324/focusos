@@ -17,9 +17,9 @@
 
 ## 1. Who I am and why this exists
 
-- I'm Tony, a recent Oxford MEng Engineering Science graduate (Mac, VS Code, comfortable with Python, MATLAB, LaTeX, some web dev; relearning C++).
-- It is **job-search season**. I'm targeting **quant trader / quant researcher roles** at London hedge funds and asset managers, plus **DSP / FPGA / AI-ML-adjacent** engineering roles.
-- My problem: I struggle to use each day well. I know *what* I should be doing but I procrastinate, I'm inconsistent, and I lack a system. I want a tool that:
+- I'm Tony (Mac, VS Code, comfortable with Python, MATLAB, LaTeX, some web dev; relearning C++).
+- I'm interested in a range of fields: quantitative problem solving, algorithms, FPGA and DSP, quantum engineering, agentic AI, and the cube and chess for fun. I want to make steady progress across all of them instead of drifting between them.
+- My problem: I struggle to use each day well. I know *what* I should be doing but I procrastinate, I'm inconsistent, and I lack a system. I want a tool that gives me **active feedback** and:
   1. **Plans** my day around clear priorities,
   2. **Tracks** what I actually do (habits, focus sessions, practice questions, project progress),
   3. **Fights procrastination** actively (low-friction starts, accountability, honest feedback),
@@ -31,14 +31,14 @@
 
 ## 2. My priorities (encode these as seed data AND as planning weights)
 
-### Tier 1 — Job-search grind (non-negotiable, highest weight)
-- **TradingInterview.com courses** (I pay for this, so it gets priority). Track course modules/lessons manually: module name, % complete, time spent, notes. **Do not scrape or automate the site** — manual logging plus a quick "open TradingInterview" link only.
+### Tier 1 — Core practice (non-negotiable, highest weight)
+- **TradingInterview.com courses** (paid, so it gets priority). Track course modules/lessons manually: module name, % complete, time spent, notes. **Do not scrape or automate the site** — manual logging plus a quick "open TradingInterview" link only.
 - **Probability questions** — log each question attempted: source, topic tag (conditional prob, expectation, Markov chains, combinatorics, martingales, etc.), difficulty, solved/failed/needed-hint, time taken, key insight.
 - **Brainteasers / mental maths** — same logging structure as above.
-- **LeetCode / DSA** — problem name/number, pattern tag (two pointers, DP, graphs…), language (C++ or Python), outcome, time, insight. I'm relearning C++ with a quant orientation.
-- **Applications pipeline** (lightweight): company, role, stage, next action, deadline. Not a full CRM; just enough to make "send 2 applications" a trackable daily item.
+- **LeetCode / DSA** — problem name/number, pattern tag (two pointers, DP, graphs…), language (C++ or Python), outcome, time, insight. I'm relearning C++.
+- **Applications pipeline** (lightweight): organisation, role, stage, next action, deadline. Not a full CRM; just enough to make "send 2 applications" a trackable daily item.
 
-### Tier 2 — Deep skills (career-relevant, medium weight)
+### Tier 2 — Deep skills (medium weight)
 - **FPGA self-study** (HDL, timing, DSP on FPGA).
 - **Quantum engineering** — self-teaching the 4th-year module.
 - **DSP projects** (personal engineering projects).
@@ -132,7 +132,7 @@ backend/
     sessions/      # focus timer + distraction log
     practice/      # question logs + spaced repetition
     tracks/        # skill tracks, curricula, projects
-    applications/  # job pipeline
+    applications/  # applications pipeline
     planner/       # daily plan generation (rule-based)
     review/        # daily shutdown + weekly review
     profile/       # analytics + self-model
