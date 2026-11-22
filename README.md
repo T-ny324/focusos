@@ -12,6 +12,10 @@ an MCP server.
 Built from the spec in [BRIEF.md](BRIEF.md) with Claude Code. [CLAUDE.md](CLAUDE.md) is the living
 architecture document and decisions log.
 
+![The Today view: a running session, the day's plan with done, skipped and active blocks, habits and a coach suggestion](docs/screenshots/today.png)
+
+*The Today view, shown with sample data.*
+
 ## Status
 
 | Area | State |
