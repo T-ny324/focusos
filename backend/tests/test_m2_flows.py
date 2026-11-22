@@ -91,8 +91,8 @@ def test_application_deadline_surfaces_and_applying_is_counted(client: TestClien
         client.post(
             "/api/applications",
             json={
-                "company": "Jane Street",
-                "role": "Quant Trader",
+                "company": "Acme Labs",
+                "role": "Research Engineer",
                 "role_type": "quant_trader",
                 "stage": "to_apply",
                 "deadline": shift_day(today, 3),
@@ -118,7 +118,7 @@ def test_generate_draft_includes_review_and_application_blocks(client: TestClien
     _json(
         client.post(
             "/api/applications",
-            json={"company": "Optiver", "role": "Quant Researcher", "stage": "to_apply"},
+            json={"company": "Nimbus Analytics", "role": "Data Scientist", "stage": "to_apply"},
         )
     )
 

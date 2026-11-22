@@ -2,7 +2,7 @@
 # weekly_target_minutes: Tier 1 = 28h, Tier 2 = 13h, Tier 3 = 4h  (45h of a 48h weekly budget)
 tracks:
   items:
-    # ---- Tier 1: job-search grind ----
+    # ---- Tier 1: core practice ----
     - key: tradinginterview
       name: TradingInterview courses
       tier: 1

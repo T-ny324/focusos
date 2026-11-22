@@ -76,9 +76,9 @@ def test_day_review_rejects_bad_day_key(db: Session) -> None:
 
 def test_day_review_prefills_top3_from_yesterday(db: Session) -> None:
     svc = ReviewService(db)
-    svc.shutdown(_shutdown(top3_tomorrow=["Apply to Jane Street", "3 probability Qs"]), YESTERDAY)
+    svc.shutdown(_shutdown(top3_tomorrow=["Apply to Acme Labs", "3 probability Qs"]), YESTERDAY)
     today = svc.day_review()
-    assert today.top3 == ["Apply to Jane Street", "3 probability Qs"]
+    assert today.top3 == ["Apply to Acme Labs", "3 probability Qs"]
     assert today.morning_done_at is None  # a draft, not a completed morning plan
     assert today.energy is None
 

@@ -146,7 +146,7 @@ def _skip_reason(value: object, fallback: SkipReason | None) -> SkipReason:
 
 class CoachAgent(Agent):
     name = AgentName.COACH
-    prompt_version = "v1"
+    prompt_version = "v2"
 
     def __init__(self) -> None:
         self.prompt = load_prompt(self.name.value, self.prompt_version)

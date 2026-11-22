@@ -11,8 +11,8 @@ version, raw output, decision) so the agents can be studied and improved.
 ```
 providers/   base.py (LLMProvider protocol, ProviderError, ProviderUnavailableError)
              none.py · ollama.py · anthropic.py (M4 stub) · __init__.py: get_provider(settings)
-prompts.py   loader: load_prompt("coach", "v1") -> Prompt(system, user_template, version)
-prompts/     coach.v1.md  (versioned prompt files, never inline strings)
+prompts.py   loader: load_prompt("coach", "v2") -> Prompt(system, user_template, version)
+prompts/     coach.v1.md coach.v2.md  (versioned prompt files, never inline strings)
 agents/      base.py (Agent, ProposalDraft, ask_for_text) · coach.py (CoachAgent) · __init__.py (registry)
 models.py    AgentRun, Proposal
 service.py   AgentsService: provider_info · run · list_runs · list_proposals · decide

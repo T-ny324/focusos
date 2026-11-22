@@ -8,7 +8,7 @@ TrackKey = str
 
 
 class Tier(IntEnum):
-    T1 = 1  # job-search grind
+    T1 = 1  # core practice
     T2 = 2  # deep skills
     T3 = 3  # brain gym
 

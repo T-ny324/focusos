@@ -35,7 +35,7 @@ interface CardProps {
 }
 
 const TIERS: { key: TierKey; label: string }[] = [
-  { key: '1', label: 'Tier 1 · job search' },
+  { key: '1', label: 'Tier 1 · core practice' },
   { key: '2', label: 'Tier 2 · deep skills' },
   { key: '3', label: 'Tier 3 · brain gym' },
 ]

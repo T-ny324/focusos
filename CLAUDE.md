@@ -196,6 +196,12 @@ another module; they list such needs under "Needs from integration".
   as before. The old rule filed project time under leetcode and buffers under applications. Migration
   `3c7d1e5a9b42` re-filed chat-written blocks only (draft/manual plans chose tracks explicitly). The editor only
   demands a track for focus/review/habit rows.
+- 2026-11-22 **Neutral framing for publication.** The repo is published without the author's data or
+  job-search framing: `BRIEF.md` §1 describes interest in several fields and a system that beats
+  procrastination with active feedback; Tier 1 is "core practice" (`Tier` comment, Tracks/Settings labels,
+  seed comment); the coach prompt is bumped to `coach.v2.md` with a neutral persona (v1 kept, never edited);
+  test fixtures use made-up organisations; the one-off 2026-11-17 import script is removed. Functionality
+  is unchanged. `data/` and `.env` were never committed.
 - 2026-10-26 **SQLAlchemy 2.0 + Pydantic v2, not SQLModel** — strict mypy support and no lag behind Pydantic.
 - 2026-10-26 **Python 3.12 via uv-managed interpreter** (system has 3.13/3.14 only); `uv` installed via Homebrew.
 - 2026-10-26 **Extra `braingym` module** so `tracks` stays about curricula/projects.

@@ -47,7 +47,7 @@ def test_run_list_decide_flow(client: TestClient, fake_planner: type[FakePlanner
         "coach",
         "none",
         None,
-        "v1",
+        "v2",
     )
     assert run["error"] is None and run["output_raw"] is None and run["duration_ms"] >= 0
     proposal = run["proposal"]

@@ -66,7 +66,7 @@ def test_run_logs_run_and_proposal(db: Session, plan: type[FakePlanner]) -> None
         AgentName.COACH,
         "none",
         None,
-        "v1",
+        "v2",
     )
     assert out.duration_ms >= 0 and out.error is None and out.output_raw is None
     inputs = json.loads(out.inputs_summary)

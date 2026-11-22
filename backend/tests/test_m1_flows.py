@@ -152,7 +152,7 @@ def test_mvd_and_shutdown_observation(client: TestClient) -> None:
     observation = next(p for p in proposals if p["kind"] == "observation")
     assert "2 questions" in observation["payload"]["text"]
     runs = _json(client.get("/api/agents/runs"))
-    assert runs and runs[0]["provider"] == "none" and runs[0]["prompt_version"] == "v1"
+    assert runs and runs[0]["provider"] == "none" and runs[0]["prompt_version"] == "v2"
 
 
 def test_abandoned_session_needs_no_rating_and_returns_block_to_planned(client: TestClient) -> None:

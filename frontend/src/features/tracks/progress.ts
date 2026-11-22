@@ -2,7 +2,7 @@
 import type { PresetKind, Tier, Track } from './types'
 
 export const TIER_LABELS: Record<Tier, string> = {
-  1: 'Job-search grind',
+  1: 'Core practice',
   2: 'Deep skills',
   3: 'Brain gym',
 }
