@@ -226,7 +226,12 @@ another module; they list such needs under "Needs from integration".
   split evenly across the tracks it expands to; track names may not resolve to another track by name or
   slug; topic routes use `{ref:path}` and the MCP tools URL-encode refs ("Conditional/Bayes"); `restore_topic`
   inside an archived track is refused naming `restore_track`; the seed skips a topic slug that exists in any
-  track (a moved topic is not re-created; a renamed one would be, so edit the yaml too).
+  track (a moved topic is not re-created; a renamed one would be, so edit the yaml too). Same evening: the
+  tutor chat (still on the pre-upgrade MCP process, which Claude Desktop keeps alive) could not attach due
+  items (the old formatter read `area`) and wrote tomorrow's plan without links or learning tracks. Lesson:
+  **an MCP-facing API change needs a Claude Desktop restart**, and the API should keep accepting the chat's
+  old vocabulary where cheap: legacy prefixed slugs (`ml-training-loop`) resolve through `legacy.py`, and
+  a learning-track slug given as `track_key` becomes `learning_track`.
 - 2026-11-22 **Neutral framing for publication.** The repo is published without the author's data or
   job-search framing: `BRIEF.md` §1 describes interest in several fields and a system that beats
   procrastination with active feedback; Tier 1 is "core practice" (`Tier` comment, Tracks/Settings labels,

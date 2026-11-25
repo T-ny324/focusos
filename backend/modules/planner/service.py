@@ -510,6 +510,24 @@ class PlannerService:
                     candidates.append(key)
         return next((c for c in candidates if c in active), None)
 
+    def _coerce_blocks(self, items: list[schemas.BlockIn]) -> list[schemas.BlockIn]:
+        """A `track_key` that names no priority track but a learning track (the tutor's natural
+        vocabulary, e.g. `ml-frameworks-pytorch`) is moved to `learning_track`, so the block's
+        track_key derives from that track's plan_track_key."""
+        priority = {t.key for t in TracksService(self.session).list_tracks(include_inactive=True)}
+        out: list[schemas.BlockIn] = []
+        for item in items:
+            key = item.track_key
+            if key is not None and key not in priority:
+                try:
+                    slug = TutorService(self.session).get_track(key).slug
+                except LearningTrackNotFoundError:
+                    slug = None
+                if slug is not None:
+                    item = item.model_copy(update={"track_key": None, "learning_track": slug})
+            out.append(item)
+        return out
+
     def _learning_track_slug(self, ref: str | None) -> str | None:
         """A learning-track reference (slug or name) as its slug; ValueError (422) when unknown."""
         if ref is None or not ref.strip():
@@ -549,7 +567,14 @@ class PlannerService:
                 )
             return None
         if item.track_key is not None:
-            TracksService(self.session).get_track(item.track_key)
+            try:
+                TracksService(self.session).get_track(item.track_key)
+            except TrackNotFoundError as exc:
+                raise TrackNotFoundError(
+                    f"unknown track_key {item.track_key!r}; priority tracks: "
+                    f"{', '.join(self._active_track_keys())}. A learning track (list_tracks) "
+                    "belongs in learning_track"
+                ) from exc
             return item.track_key
         learning = self._learning_track_for(item, existing, topics)
         derived = self._default_track(item.kind, learning, topics)
@@ -747,6 +772,7 @@ class PlannerService:
 
     def save_plan(self, data: schemas.PlanSave) -> schemas.PlanOut:
         """Upsert the day's plan. Blocks are re-ordered by start_time. Publishes PlanCreated."""
+        data.blocks = self._coerce_blocks(data.blocks)
         day = self._resolve_day(data.day_key)
         plan = self._plan_for_day(day)
         if (
@@ -1133,6 +1159,7 @@ class PlannerService:
 
     def set_day(self, data: schemas.DayPlanSet) -> schemas.DayPlanView:
         """Idempotent replace of a day's planned blocks (README "set_day")."""
+        data.blocks = self._coerce_blocks(data.blocks)
         day = self._resolve_day(data.day_key)
         oldest = parse_day_key(today_key()) - timedelta(days=schemas.MAX_PLAN_AGE_DAYS)
         if parse_day_key(day) < oldest:

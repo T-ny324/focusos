@@ -218,3 +218,28 @@ def test_topic_tools_accept_names_with_slashes(tools: TestClient) -> None:
         call("restore_topic", topic="Stack/queue")
     cleared = call("update_track", track="c-prinz-prinz", description="")
     assert cleared["description"] is None
+
+
+def test_a_learning_track_given_as_track_key_is_understood(tools: TestClient) -> None:
+    today = tools.get("/api/health").json()["day_key"]
+    plan = call(
+        "set_day_plan",
+        date=today,
+        blocks=[
+            {"start": "09:00", "end": "10:00", "title": "ML", "track_key": "ml-frameworks-pytorch"},
+            {"start": "10:00", "end": "11:00", "title": "LC", "topic_slugs": ["ml-training-loop"]},
+        ],
+    )
+    first, second = plan["blocks"]
+    assert (first["track_key"], first["learning_track"]) == (
+        "ml_pipelines",
+        "ml-frameworks-pytorch",
+    )
+    assert second["topics"][0]["slug"] == "training-loop"
+    assert second["learning_track"] == "ml-frameworks-pytorch"
+    with pytest.raises(ToolError, match="unknown track_key 'nope'; priority tracks"):
+        call(
+            "set_day_plan",
+            date=today,
+            blocks=[{"start": "12:00", "end": "13:00", "title": "x", "track_key": "nope"}],
+        )

@@ -295,4 +295,10 @@ time_seconds?, is_variant_of?, error_tags[], notes?, attempted_at?}]}`.
     derives from the track's `plan_track_key`. Migration `7d2e4f1a9c03` mapped the old topics by name
     prefix (ML:, C++:, Scratch:, CUDA:, Agents:) into six active tracks and archived Probability (quant) and
     Quant finance; the prefixes were stripped from the topic names and slugs (`ml-training-loop` →
-    `training-loop`).
+    `training-loop`; the old prefixed slugs still resolve, and a learning-track slug passed as
+    `track_key` is treated as `learning_track`).
+    **Restart Claude Desktop after a FocusOS upgrade that touches the tools.** It keeps the MCP server
+    process alive for its whole lifetime, so the old tool code and schemas stay in use: on 2026-11-25 the
+    stale process failed on every plan block with links (its formatter read the removed `area` field),
+    did not know `learning_track`, and still described the old track names. Symptoms: tool errors
+    mentioning `area`, `get_day_plan` blocks without `learning_track`, `totals.by_track = {"none": …}`.

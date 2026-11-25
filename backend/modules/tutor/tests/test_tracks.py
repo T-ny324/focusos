@@ -376,3 +376,16 @@ def test_seed_skips_topics_that_were_moved(svc: TutorService, db: Session) -> No
     assert seed(db, data) == 1  # only Graphs is new; the moved Heap is not re-created
     assert [t.slug for t in svc.list_topics("code")] == ["hashing", "graphs"]
     assert seed(db, data) == 0
+
+
+def test_legacy_prefixed_slugs_still_resolve(client: TestClient) -> None:
+    """Slugs from before the migration (`ml-training-loop`) name the track by prefix."""
+    for old, track, new in (
+        ("ml-training-loop", "ml-frameworks-pytorch", "training-loop"),
+        ("scratch-pca-via-svd", "ml-from-scratch-numpy", "pca-via-svd"),
+        ("c-templates", "c-prinz-prinz", "templates"),
+        ("agents-embeddings-rag", "agentic-ai", "embeddings-rag"),
+    ):
+        r = client.patch(f"/api/tutor/topics/{old}", json={"sort_order": 1})
+        assert r.status_code == 200 and (r.json()["track"], r.json()["slug"]) == (track, new), old
+    assert client.patch("/api/tutor/topics/ml-nope", json={"sort_order": 1}).status_code == 404

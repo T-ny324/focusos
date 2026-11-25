@@ -510,6 +510,10 @@ class TutorService:
                 if rows:
                     want = prefixed
                     break
+        if not rows and want is None:
+            legacy_hit = self._legacy_slug_match(text)
+            if legacy_hit is not None:
+                rows = [legacy_hit]
         if not rows:
             where = f" in track {scope.slug}" if scope is not None else ""
             names = ", ".join(t.name for t in self._topic_rows(scope)) or "(none)"
@@ -520,6 +524,23 @@ class TutorService:
             options = ", ".join(f"{t.track.slug}:{t.slug}" for t in chosen)
             raise ValueError(f"topic {ref!r} exists in several tracks; use one of: {options}")
         return chosen[0]
+
+    def _legacy_slug_match(self, text: str) -> TutorTopic | None:
+        """Slugs from before the 2026-11-25 migration carried the group prefix
+        (`ml-training-loop`, `scratch-pca-via-svd`, `c-templates`); the prefix now names the
+        track and the rest is the topic's slug there. Used only when nothing else matched."""
+        slug = slugify(text)
+        by_slug = {t.slug: t for t in self._track_rows(include_archived=True)}
+        for rule in legacy.LEGACY_TRACKS:
+            if rule.prefix is None or rule.slug not in by_slug:
+                continue
+            head = slugify(rule.prefix) + "-"
+            if slug.startswith(head):
+                rest = slug[len(head) :]
+                for topic in by_slug[rule.slug].topics:
+                    if topic.slug == rest:
+                        return topic
+        return None
 
     def _matching_topics(self, text: str, track: TutorTrack | None) -> list[TutorTopic]:
         key = text.lower()
