@@ -3,9 +3,10 @@ day plans for the Claude chat ("Today" view + plan tools) 2026-11.
 
 Vocabulary (see README "Day plans"):
 - a block's **title** is `action`; its detailed instructions are `notes`;
-- **work kinds** (focus/study, review, habit, admin, project) need a `track_key` (derived from
-  `area` when omitted) and can start a focus session; break/meal/unavailable/stop have no track;
-- `area` / `mode` are the tutor's vocabulary (Prob/Stats/Fin/Code; drill_prob, learn, review, …);
+- **work kinds** (focus/study, review, habit, admin, project) need a `track_key` (derived from the
+  learning track when omitted) and can start a focus session; break/meal/unavailable/stop have none;
+- `learning_track` (a tutor track slug or name) and `mode` (tutor session modes) are the tutor's
+  vocabulary; the learning track's `plan_track_key` picks the priority `track_key`;
 - `topic_slugs` and `attempt_ids` link a block to tutor topics and due review items.
 """
 
@@ -26,7 +27,7 @@ from backend.core.types import (
     SkipReason,
     TrackKey,
 )
-from backend.modules.tutor.schemas import Area, Mode, TutorArea, TutorSessionMode
+from backend.modules.tutor.schemas import Mode, TutorSessionMode
 
 NOTES_MAX = 4000
 SUMMARY_MAX = 300
@@ -42,7 +43,8 @@ class BlockIn(BaseModel):
     end_time: time
     track_key: TrackKey | None = Field(
         default=None,
-        description="Required for work kinds unless derivable from `area`; must be null/omitted "
+        description="Required for work kinds unless derivable from the learning track (given, or "
+        "the first topic's) through its plan_track_key; must be null/omitted "
         "for break, meal, unavailable and stop",
     )
     action: str = Field(min_length=1, max_length=300, description="The block's title / intention")
@@ -54,7 +56,12 @@ class BlockIn(BaseModel):
     review_item_ids: list[int] = Field(default_factory=list)
     est_minutes: int | None = Field(default=None, ge=1)
     # --- day plans (2026-11) ---
-    area: Area | None = None
+    learning_track: str | None = Field(
+        default=None,
+        max_length=160,
+        description="Tutor learning track (slug or name) the block works on; omitted, the first "
+        "topic's track. Topics of a non-review block must belong to it",
+    )
     mode: Mode | None = None
     notes: str | None = Field(default=None, max_length=NOTES_MAX)
     optional: bool = False
@@ -92,7 +99,9 @@ class BlockOut(BaseModel):
     review_item_ids: list[int] = []
     implementation_intention: str = Field(description='"At 09:00 I will <action> at <place>"')
     # --- day plans (2026-11) ---
-    area: TutorArea | None = None
+    learning_track: str | None = Field(
+        default=None, description="Slug of the learning track the block works on"
+    )
     mode: TutorSessionMode | None = None
     notes: str | None = None
     optional: bool = False
@@ -250,7 +259,12 @@ class BlockUpdate(BaseModel):
     action: str | None = Field(default=None, min_length=1, max_length=300)
     optional: bool | None = None
     priority: int | None = Field(default=None, ge=1, le=3)
-    area: Area | None = None
+    learning_track: str | None = Field(
+        default=None,
+        max_length=160,
+        description="Tutor learning track (slug or name) the block works on; omitted, the first "
+        "topic's track. Topics of a non-review block must belong to it",
+    )
     mode: Mode | None = None
     topic_slugs: list[str] | None = None
     attempt_ids: list[int] | None = None
@@ -288,16 +302,18 @@ class CarryOverResult(BaseModel):
 
 
 class BlockTopicOut(BaseModel):
-    area: TutorArea
+    topic_id: int
+    track: str = Field(description="learning track slug")
     slug: str
     name: str
     level: int
     label: str
+    archived: bool = False
 
 
 class BlockItemOut(BaseModel):
     attempt_id: int
-    area: TutorArea
+    track: str = Field(description="learning track slug")
     topic: str
     item: str
     next_due: DayKey
@@ -328,7 +344,7 @@ class DayBlockOut(BlockOut):
 
 class DueItemSummary(BaseModel):
     attempt_id: int
-    area: TutorArea
+    track: str = Field(description="learning track slug")
     topic: str
     item: str
     next_due: DayKey
@@ -345,7 +361,9 @@ class Coverage(BaseModel):
 class Totals(BaseModel):
     planned_minutes: int = Field(description="Work-kind blocks that are not skipped/moved")
     done_minutes: int = Field(description="`actual_minutes` of done + partial blocks")
-    by_area: dict[str, int] = Field(default_factory=dict, description="Planned minutes per area")
+    by_track: dict[str, int] = Field(
+        default_factory=dict, description="Planned minutes per learning track slug ('none')"
+    )
     by_kind: dict[str, int] = Field(default_factory=dict, description="Planned minutes per kind")
 
 

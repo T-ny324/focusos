@@ -28,4 +28,4 @@ Owned by the frontend-feature-builder for the `planner` feature. Mirror the back
   Deferred notes + carry-over banner. Pure logic in `day.ts` (tests in `day.test.ts`).
 - Hotkeys (group "Today"): `left` / `right` previous / next day, `t` jump to today. Block actions are buttons only.
 - Editor: all nine kinds, track `— none` for non-work kinds, per-row notes and optional checkbox; rows round-trip
-  `area`, `mode`, `priority`, `notes`, `optional`.
+  `learning_track`, `mode`, `priority`, `notes`, `optional`.

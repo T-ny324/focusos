@@ -76,7 +76,7 @@ export function DayBlockCard({
               {b.action}
             </span>
             {kind ? <span className={TAG}>{kind}</span> : null}
-            {b.area ? <span className={TAG}>{b.area}</span> : null}
+            {b.learning_track ? <span className={TAG}>{b.learning_track}</span> : null}
             {b.track_key ? (
               <TrackBadge trackKey={b.track_key} tracks={tracks} className="shrink-0" />
             ) : null}
@@ -93,9 +93,9 @@ export function DayBlockCard({
             <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted">
               {b.topics.map((t) => (
                 <span
-                  key={`${t.area}:${t.slug}`}
-                  title={t.label}
-                  className="rounded-full border border-border px-1.5 py-0.5"
+                  key={t.topic_id}
+                  title={t.archived ? 'archived' : t.label}
+                  className={`rounded-full border border-border px-1.5 py-0.5 ${t.archived ? 'opacity-60' : ''}`}
                 >
                   {topicChip(t)}
                 </span>
@@ -109,7 +109,7 @@ export function DayBlockCard({
               {b.items.map((it) => (
                 <li key={it.attempt_id} className={`flex gap-2 ${it.due ? '' : 'text-muted'}`}>
                   <span className="w-3 shrink-0 text-ok">{it.covered ? '✓' : ''}</span>
-                  <span className="shrink-0 text-muted">{it.area}</span>
+                  <span className="shrink-0 text-muted">{it.track}</span>
                   <span className="min-w-0 truncate">
                     {it.topic} · {it.item}
                   </span>

@@ -5,43 +5,45 @@ from backend.modules.profile.scoring import SourceResult, TopicStat, WeightedSou
 
 
 def topic(name: str, level: int, last_seen: str | None = None, attempts: int = 0) -> TopicStat:
-    return TopicStat(area="Prob", topic=name, level=level, last_seen=last_seen, attempts=attempts)
+    return TopicStat(
+        track="probability", topic=name, level=level, last_seen=last_seen, attempts=attempts
+    )
 
 
-def test_tutor_area_mean_of_seen_topics_and_basis() -> None:
+def test_tutor_track_mean_of_seen_topics_and_basis() -> None:
     topics = [
         topic("A", 4, attempts=20),
         topic("B", 0, last_seen="2026-11-01", attempts=17),  # seen via last_seen, level 0
         topic("C", 2, attempts=0),
         topic("D", 0),  # never seen: excluded
     ]
-    r = scoring.score_tutor_area(topics, "Prob")
+    r = scoring.score_tutor_track(topics, "probability")
     assert r.score == 50.0  # mean(4,0,2)/4
     assert r.n == 37
     assert r.confidence == 0.93  # 37/40
-    assert r.basis == "Prob: 3/4 topics seen, mean 2.0/4; 37 attempts"
+    assert r.basis == "probability: 3/4 topics seen, mean 2.0/4; 37 attempts"
 
 
-def test_tutor_area_no_seen_topics_is_none_not_zero() -> None:
-    r = scoring.score_tutor_area([topic("A", 0)], "Prob")
+def test_tutor_track_no_seen_topics_is_none_not_zero() -> None:
+    r = scoring.score_tutor_track([topic("A", 0)], "probability")
     assert r.score is None and r.confidence == 0 and r.n == 0
-    assert scoring.score_tutor_area([], "Prob").score is None
+    assert scoring.score_tutor_track([], "probability").score is None
 
 
-def test_tutor_area_filters_by_area_and_prefixes() -> None:
+def test_tutor_track_filters_by_track_and_prefixes() -> None:
     topics = [
-        TopicStat("Code", "ML: trees", 4, None, 10),
-        TopicStat("Code", "ml: svm", 2, None, 10),
-        TopicStat("Code", "DP", 1, None, 10),
-        TopicStat("Prob", "ML: nope", 4, None, 10),
+        TopicStat("code", "ML: trees", 4, None, 10),
+        TopicStat("code", "ml: svm", 2, None, 10),
+        TopicStat("code", "DP", 1, None, 10),
+        TopicStat("probability", "ML: nope", 4, None, 10),
     ]
-    assert scoring.score_tutor_area(topics, "code", topic_prefix="ML:").score == 75.0
-    assert scoring.score_tutor_area(topics, "Code", exclude_prefix="ML:").score == 25.0
-    assert scoring.score_tutor_area(topics, "Code").score == round(7 / 3 / 4 * 100, 1)
+    assert scoring.score_tutor_track(topics, "code", topic_prefix="ML:").score == 75.0
+    assert scoring.score_tutor_track(topics, "code", exclude_prefix="ML:").score == 25.0
+    assert scoring.score_tutor_track(topics, "code").score == round(7 / 3 / 4 * 100, 1)
 
 
 def test_tutor_confidence_caps_at_one() -> None:
-    assert scoring.score_tutor_area([topic("A", 1, attempts=400)], "Prob").confidence == 1.0
+    assert scoring.score_tutor_track([topic("A", 1, attempts=400)], "probability").confidence == 1.0
 
 
 def test_track_practice() -> None:

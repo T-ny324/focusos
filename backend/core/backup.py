@@ -13,7 +13,10 @@ from backend.core.settings import Settings, get_settings
 logger = logging.getLogger(__name__)
 
 
-def backup_now(settings: Settings | None = None) -> Path | None:
+def backup_now(settings: Settings | None = None, *, suffix: str = "") -> Path | None:
+    """Copy the database to `backups/<name>-<stamp><suffix>.db`. `suffix` keeps a special copy
+    (e.g. the one taken just before a migration) from being overwritten by a routine backup
+    written in the same second."""
     settings = settings or get_settings()
     if settings.database_url and not settings.database_url.startswith("sqlite:///"):
         return None  # in-memory / non-file DB: nothing to back up
@@ -22,7 +25,7 @@ def backup_now(settings: Settings | None = None) -> Path | None:
         return None
     settings.backup_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    dest = settings.backup_dir / f"{src.stem}-{stamp}.db"
+    dest = settings.backup_dir / f"{src.stem}-{stamp}{suffix}.db"
     with sqlite3.connect(src) as source, sqlite3.connect(dest) as target:
         source.backup(target)
     prune(settings)

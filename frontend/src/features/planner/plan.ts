@@ -6,7 +6,6 @@ import type {
   BlockStatus,
   PlanOut,
   PresetKind,
-  TutorArea,
   TutorSessionMode,
 } from './types'
 
@@ -141,7 +140,7 @@ export interface EditorRow {
   notes: string
   optional: boolean
   priority: number
-  area: TutorArea | null
+  learning_track: string | null
   mode: TutorSessionMode | null
   // Server-owned, read-only in the editor.
   status: BlockStatus
@@ -164,7 +163,7 @@ export function rowFromBlock(b: BlockOut): EditorRow {
     notes: b.notes ?? '',
     optional: b.optional,
     priority: b.priority,
-    area: b.area,
+    learning_track: b.learning_track,
     mode: b.mode,
     status: b.status,
     skip_reason: b.skip_reason,
@@ -190,7 +189,7 @@ export function toBlockIn(row: EditorRow): BlockIn {
     notes: row.notes.trim() === '' ? null : row.notes,
     optional: row.optional,
     priority: row.priority,
-    area: row.area,
+    learning_track: row.learning_track,
     mode: row.mode,
   }
 }

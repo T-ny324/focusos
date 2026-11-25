@@ -110,7 +110,6 @@ async def drive(api_url: str) -> None:
         a1 = await call(
             "log_attempt",
             tutor_session_id=sid,
-            area="Prob",
             topic="Conditional/Bayes",
             item="Two children, one is a boy born on Tuesday",
             result="right_idea_flawed",
@@ -124,7 +123,6 @@ async def drive(api_url: str) -> None:
         # No tutor_session_id: the server attaches the attempt to the open session.
         a2 = await call(
             "log_attempt",
-            area="Code",
             topic="Two pointers/sliding window",
             item="Longest substring without repeating characters",
             result="correct",
@@ -151,7 +149,7 @@ async def drive(api_url: str) -> None:
         for row in mastery:
             if row["level"] > 0 or row["last_seen"]:
                 print(
-                    f"  {row['area']:5} {row['topic']:32} level {row['level']} ({row['label']}) "
+                    f"  {row['track']:22} {row['topic']:32} level {row['level']} ({row['label']}) "
                     f"last {row['last_seen']} due {row['next_due']}"
                 )
         due = await call("get_due_items", as_of_date="2099-01-01")

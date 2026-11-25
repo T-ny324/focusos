@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Button, Card, Kbd } from '@/components/ui'
+import { ProgressCard } from '@/features/tutor'
 import { useHotkey } from '@/lib/hotkeys'
 import { todayKey } from '@/lib/time'
 import { useSnapshot, useSnapshots, useStatsCurrent } from './api'
@@ -23,6 +24,7 @@ export function ProfilePage() {
           <Kbd>n</Kbd> save a stats snapshot
         </p>
       </header>
+      <ProgressCard />
       <StatsCard onSave={() => setSaveOpen(true)} />
       <p className="text-xs text-muted">
         The rest of the profile (focus heatmap, estimation accuracy, skip triggers) is M3 and not

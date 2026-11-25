@@ -11,14 +11,14 @@ from sqlalchemy.orm import Session
 
 from backend.core.domain_events import TutorSessionEnded, TutorSessionStarted
 from backend.core.events import bus
-from backend.modules.tutor.enums import TutorArea, TutorSessionMode
+from backend.modules.tutor.enums import TutorSessionMode
 from backend.modules.tutor.service import (
     SessionNotFoundError,
     SessionStateError,
     TopicNotFoundError,
     TutorService,
 )
-from backend.modules.tutor.tests.conftest import NOW, Freeze
+from backend.modules.tutor.tests.conftest import NOW, Freeze, make_tracks
 from backend.modules.tutor.tests.test_tutor import attempt
 
 
@@ -111,24 +111,25 @@ def test_attempts_by_ids(svc: TutorService) -> None:
 
 def test_resolve_topic_slug(svc: TutorService) -> None:
     t = svc.resolve_topic_slug("expectation")
-    assert (t.area, t.slug) == (TutorArea.PROB, "expectation")
-    assert svc.resolve_topic_slug("Prob:expectation").slug == "expectation"
-    assert svc.resolve_topic_slug("prob/Expectation").slug == "expectation"
+    assert (t.track, t.slug) == ("probability", "expectation")
+    assert svc.resolve_topic_slug("Probability:expectation").slug == "expectation"
+    assert svc.resolve_topic_slug("probability/Expectation").slug == "expectation"
     assert svc.resolve_topic_slug("Dynamic programming").slug == "dynamic-programming"
-    with pytest.raises(TopicNotFoundError, match="unknown topic slug"):
+    with pytest.raises(TopicNotFoundError, match="unknown topic"):
         svc.resolve_topic_slug("nope")
-    # the same slug in two areas needs the prefix
-    svc.add_topic(TutorArea.CODE, "Expectation")
-    with pytest.raises(ValueError, match="several areas"):
+    # the same slug in two tracks needs the prefix
+    svc.add_topic("Code", "Expectation")
+    with pytest.raises(ValueError, match="several tracks"):
         svc.resolve_topic_slug("expectation")
-    assert svc.resolve_topic_slug("Code:expectation").area == TutorArea.CODE
-    assert svc.resolve_topic_slug("expectation", TutorArea.PROB).area == TutorArea.PROB
-    with pytest.raises(ValueError, match="invalid area"):
+    assert svc.resolve_topic_slug("Code:expectation").track == "code"
+    assert svc.resolve_topic_slug("expectation", "Probability").track == "probability"
+    with pytest.raises(TopicNotFoundError, match="unknown topic"):
         svc.resolve_topic_slug("Nope:expectation")
 
 
 def test_api_plan_block_and_delete(client: TestClient, db: Session) -> None:
-    client.post("/api/tutor/topics", json={"area": "Prob", "name": "Bayes"})
+    make_tracks(db)
+    client.post("/api/tutor/topics", json={"track": "Probability", "name": "Bayes"})
     r = client.post("/api/tutor/sessions", json={"mode": "learn", "goal": "g", "plan_block_id": 9})
     assert r.status_code == 201 and r.json()["plan_block_id"] == 9
     sid = r.json()["id"]
@@ -146,7 +147,7 @@ def test_api_plan_block_and_delete(client: TestClient, db: Session) -> None:
 
     sid2 = client.post("/api/tutor/sessions", json={"mode": "learn", "goal": "g"}).json()["id"]
     body = {
-        "area": "Prob",
+        "track": "Probability",
         "topic": "Bayes",
         "item": "x",
         "result": "correct",

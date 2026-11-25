@@ -10,6 +10,7 @@ import {
   type SelectOption,
 } from '@/components/ui'
 import { StatsAttributesEditor } from '@/features/profile'
+import { LearningTracksEditor } from '@/features/tutor'
 import { formatMinutes } from '@/lib/time'
 import { useHealth, useModules, usePrefs, useSetPref, type PrefChange } from './api'
 import { WEEKDAY_LABELS, WEEKDAYS, hoursToMinutes, minutesToHours, weeklyTotal } from './capacity'
@@ -110,6 +111,7 @@ function PrefCards({ p, save }: CardProps) {
       <PresetsCard p={p} save={save} />
       <TierWeightsCard p={p} save={save} />
       <MvdCard p={p} save={save} />
+      <LearningTracksCard />
       <StatsCard p={p} save={save} />
       <AppearanceCard p={p} save={save} />
     </>
@@ -352,6 +354,14 @@ function MvdCard({ p, save }: CardProps) {
       <p className="mt-2 text-xs text-muted">
         The fallback plan for bad days (BRIEF §3.6): hitting it keeps the streak alive.
       </p>
+    </Card>
+  )
+}
+
+function LearningTracksCard() {
+  return (
+    <Card title="Learning tracks">
+      <LearningTracksEditor />
     </Card>
   )
 }

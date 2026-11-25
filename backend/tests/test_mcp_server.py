@@ -15,6 +15,10 @@ from mcp.types import CallToolResult
 
 from backend import mcp_server
 
+PROB = "probability-quant"  # plan_track_key probability
+CODE = "leetcode-neetcode-150"  # plan_track_key leetcode
+ML = "ml-frameworks-pytorch"  # plan_track_key ml_pipelines
+
 
 @pytest.fixture
 def tools(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> TestClient:
@@ -22,8 +26,9 @@ def tools(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     monkeypatch.setattr(
         mcp_server, "_http", lambda: TestClient(client.app, base_url="http://testserver/api/")
     )
+    # the app seeds seed/tutor.yaml: "Probability (quant)" is a seeded learning track
     assert (
-        client.post("/api/tutor/topics", json={"area": "Prob", "name": "Bayes"}).status_code == 201
+        client.post("/api/tutor/topics", json={"track": PROB, "name": "Bayes"}).status_code == 201
     )
     return client
 
@@ -37,7 +42,7 @@ def call(name: str, **args: Any) -> dict[str, Any]:
 
 
 ATTEMPT = {
-    "area": "Prob",
+    "track": PROB,
     "topic": "Bayes",
     "item": "Two children",
     "result": "correct",
@@ -128,7 +133,7 @@ def test_stats_tools(tools: TestClient) -> None:
     assert hist["current"]["score"] == prob["score"]
     with pytest.raises(ToolError, match="404"):
         call("get_stats_history", attribute_key="nope")
-    with pytest.raises(ToolError, match="attribute_key is required"):
+    with pytest.raises(ToolError, match="pass exactly one of attribute_key"):
         call("get_stats_history", attribute_key="  ")
 
 
@@ -156,10 +161,16 @@ def test_day_plan_tools(tools: TestClient) -> None:
         hard_stop="20:30",
         deferred_notes="covariance later",
         blocks=[
-            _block("09:30", "10:30", "ML rebuild", area="Code", topic_slugs=["ml-training-loop"]),
+            _block(
+                "09:30", "10:30", "ML rebuild", learning_track=ML, topic_slugs=["training-loop"]
+            ),
             _block("10:30", "11:00", "lunch", kind="meal"),
-            _block("11:00", "12:00", "Bayes drill", kind="review", area="Prob", mode="review"),
-            _block("21:00", "21:30", "late extra", kind="study", area="Code", optional=True),
+            _block(
+                "11:00", "12:00", "Bayes drill", kind="review", learning_track=PROB, mode="review"
+            ),
+            _block(
+                "21:00", "21:30", "late extra", kind="study", learning_track=CODE, optional=True
+            ),
         ],
     )
     assert first["exists"] is True and first["revision"] == 1 and first["source"] == "chat"
@@ -167,20 +178,28 @@ def test_day_plan_tools(tools: TestClient) -> None:
     assert first["deferred_notes"] == "covariance later"
     kinds = [(b["start"], b["kind"], b["track_key"]) for b in first["blocks"]]
     assert kinds == [
-        ("09:30", "study", "ml_pipelines"),  # Code + an ml- topic → ML track
+        ("09:30", "study", "ml_pipelines"),  # the ML track's plan_track_key
         ("10:30", "meal", None),
         ("11:00", "review", "probability"),
         ("21:00", "study", "leetcode"),
     ]
     ml = first["blocks"][0]
     assert ml["topics"] == [
-        {"slug": "ml-training-loop", "name": "ML: Training loop", "area": "Code", "level": 0}
+        {
+            "slug": "training-loop",
+            "name": "Training loop",
+            "track": ML,
+            "level": 0,
+            "archived": False,
+        }
     ]
     assert any("hard stop" in w for w in first["warnings"])
     assert first["blocks"][3]["after_hard_stop"] is True and first["blocks"][3]["optional"]
 
     # same date again: still one plan, planned blocks replaced, revision bumped
-    second = call("set_day_plan", date=FAR, blocks=[_block("09:00", "10:00", "Only", area="Code")])
+    second = call(
+        "set_day_plan", date=FAR, blocks=[_block("09:00", "10:00", "Only", learning_track=CODE)]
+    )
     assert second["revision"] == 2 and [b["title"] for b in second["blocks"]] == ["Only"]
     assert second["summary"] == "ML day"  # header kept when not given
     assert len(tools.get(f"/api/planner/plan?day_key={FAR}").json()["blocks"]) == 1
@@ -218,7 +237,9 @@ def test_day_plan_tools(tools: TestClient) -> None:
     call("update_block", block_id=only["block_id"], status="done")
     with pytest.raises(ToolError, match="Renamed"):
         call("set_day_plan", date=FAR, blocks=[_block("09:15", "09:45", "Clash")])
-    kept = call("set_day_plan", date=FAR, blocks=[_block("11:00", "12:00", "After", area="Prob")])
+    kept = call(
+        "set_day_plan", date=FAR, blocks=[_block("11:00", "12:00", "After", learning_track=PROB)]
+    )
     assert [(b["title"], b["status"]) for b in kept["blocks"]] == [
         ("Renamed", "done"),
         ("After", "planned"),
@@ -234,7 +255,7 @@ def test_day_plan_tools(tools: TestClient) -> None:
         "set_day_plan",
         date="2026-12-03",
         blocks=[
-            _block("09:00", "10:00", "Work", area="Code"),
+            _block("09:00", "10:00", "Work", learning_track=CODE),
             _block("10:00", "10:30", "break", kind="break"),
         ],
     )
@@ -253,7 +274,7 @@ def test_start_session_links_block_and_suggests(tools: TestClient) -> None:
     plan = call(
         "set_day_plan",
         date=today,
-        blocks=[_block("04:00", "03:59", "All day", area="Prob", attempt_ids=[])],
+        blocks=[_block("04:00", "03:59", "All day", learning_track=PROB, attempt_ids=[])],
     )
     block = plan["blocks"][0]
     assert plan["current_block"]["block_id"] == block["block_id"]
@@ -307,7 +328,7 @@ def test_delete_session_tool(tools: TestClient) -> None:
 
 def test_tool_count_and_docstrings() -> None:
     tools_ = {t.name: t for t in asyncio.run(mcp_server.server.list_tools())}
-    assert len(tools_) == 23
+    assert len(tools_) == 31
     assert "Do NOT create a tutoring session to store a plan" in (
         tools_["set_day_plan"].description or ""
     )
@@ -321,7 +342,7 @@ def test_update_block_response_matches_get_day_plan(tools: TestClient) -> None:
     plan = call(
         "set_day_plan",
         date=FAR,
-        blocks=[_block("19:30", "20:00", "ML evening recall", kind="review", area="Code")],
+        blocks=[_block("19:30", "20:00", "ML evening recall", kind="review", learning_track=ML)],
     )
     block_id = plan["blocks"][0]["block_id"]
     call("start_session", mode="drill_prob", goal="g")
@@ -331,46 +352,48 @@ def test_update_block_response_matches_get_day_plan(tools: TestClient) -> None:
         "update_block",
         block_id=block_id,
         attempt_ids=[attempt],
-        topic_slugs=["ml-training-loop", "bayes"],
+        topic_slugs=["training-loop", "bayes"],
     )
-    assert [t["slug"] for t in out["topics"]] == ["ml-training-loop", "bayes"]
+    assert [t["slug"] for t in out["topics"]] == ["training-loop", "bayes"]
     assert [i["attempt_id"] for i in out["items"]] == [attempt]
     listed = next(b for b in call("get_day_plan", date=FAR)["blocks"] if b["block_id"] == block_id)
     assert out == listed
 
 
-def test_set_day_plan_topic_area_messages_and_kind_first_tracks(tools: TestClient) -> None:
+def test_set_day_plan_topic_track_messages_and_kind_first_tracks(tools: TestClient) -> None:
     with pytest.raises(
-        ToolError, match=r"topic\(s\) bayes \(area Prob\) don't match block area Code"
+        ToolError,
+        match=r"topic\(s\) bayes \(track probability-quant\) don't match block track "
+        r"leetcode-neetcode-150",
     ):
         call(
             "set_day_plan",
             date=FAR,
-            blocks=[_block("09:00", "10:00", "X", area="Code", topic_slugs=["bayes"])],
+            blocks=[_block("09:00", "10:00", "X", learning_track=CODE, topic_slugs=["bayes"])],
         )
     with pytest.raises(ToolError, match=r"unknown topic slug\(s\): nope"):
         call(
             "set_day_plan",
             date=FAR,
-            blocks=[_block("09:00", "10:00", "X", area="Code", topic_slugs=["nope"])],
+            blocks=[_block("09:00", "10:00", "X", learning_track=CODE, topic_slugs=["nope"])],
         )
     plan = call(
         "set_day_plan",
         date=FAR,
         blocks=[
-            _block("09:00", "10:00", "Recall", kind="review", area="Code",
-                   topic_slugs=["bayes", "ml-training-loop"]),
-            _block("10:00", "11:00", "WiFi DSP project", kind="project", area="Code"),
-            _block("11:00", "11:30", "Buffer", kind="admin", area="Code"),
+            _block("09:00", "10:00", "Recall", kind="review", learning_track=ML,
+                   topic_slugs=["bayes", "training-loop"]),
+            _block("10:00", "11:00", "WiFi DSP project", kind="project", learning_track=CODE),
+            _block("11:00", "11:30", "Buffer", kind="admin", learning_track=CODE),
             _block("11:30", "12:00", "Log & wrap", kind="admin"),
             _block("12:00", "12:30", "Named", kind="project", track_key="wifi_scanner"),
         ],
     )  # fmt: skip
     assert [(b["kind"], b["track_key"]) for b in plan["blocks"]] == [
-        ("review", "ml_pipelines"),  # mixed areas allowed on review; track from the block's area
+        ("review", "ml_pipelines"),  # mixed tracks allowed on review; key from learning_track
         ("project", "projects"),
         ("admin", None),
         ("admin", None),
         ("project", "wifi_scanner"),
     ]
-    assert [t["area"] for t in plan["blocks"][0]["topics"]] == ["Prob", "Code"]
+    assert [t["track"] for t in plan["blocks"][0]["topics"]] == [PROB, ML]

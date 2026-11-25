@@ -1,9 +1,8 @@
 /** Mirrors backend/modules/profile/schemas.py (stats radar) field-for-field. */
 
-export type StatSourceKind = 'tutor_area' | 'track_practice' | 'track_progress' | 'self_rating'
+export type StatSourceKind = 'tutor_track' | 'track_practice' | 'track_progress' | 'self_rating'
 export type SnapshotTrigger = 'manual' | 'weekly' | 'tutor_session'
 
-export const TUTOR_AREAS = ['Prob', 'Stats', 'Fin', 'Code'] as const
 export const MIN_ACTIVE_ATTRIBUTES = 3
 export const MAX_ACTIVE_ATTRIBUTES = 10
 

@@ -7,11 +7,12 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from backend.core.clock import (
     DayKey,
@@ -20,6 +21,7 @@ from backend.core.clock import (
     now_utc,
     parse_day_key,
     shift_day,
+    today_key,
     tz,
 )
 from backend.core.domain_events import TutorSessionEnded, TutorSessionStarted
@@ -27,10 +29,12 @@ from backend.core.events import bus
 from backend.core.types import QuestionKind, QuestionOutcome
 from backend.modules.practice.schemas import QuestionCreate
 from backend.modules.practice.service import PracticeService
-from backend.modules.tutor import schemas
+from backend.modules.tracks.service import TrackNotFoundError as PriorityTrackNotFoundError
+from backend.modules.tracks.service import TracksService
+from backend.modules.tutor import legacy, progress, schemas
 from backend.modules.tutor.enums import (
     MASTERY_LABELS,
-    TutorArea,
+    TrackStatus,
     TutorErrorTag,
     TutorResult,
     TutorSessionMode,
@@ -41,6 +45,7 @@ from backend.modules.tutor.models import (
     TutorMastery,
     TutorSession,
     TutorTopic,
+    TutorTrack,
 )
 
 SOURCE = "Claude tutor"
@@ -50,13 +55,13 @@ SCORE_WEIGHTS = {
     TutorResult.RIGHT_IDEA_FLAWED: 0.5,
     TutorResult.WRONG: 0.0,
 }
-_AREA_ORDER = {a: i for i, a in enumerate(TutorArea)}
-_KIND = {
-    TutorArea.PROB: QuestionKind.PROBABILITY,
-    TutorArea.STATS: QuestionKind.PROBABILITY,
-    TutorArea.FIN: QuestionKind.BRAINTEASER,
-    TutorArea.CODE: QuestionKind.LEETCODE,
+MIRROR_KINDS: dict[str, QuestionKind] = {
+    "probability": QuestionKind.PROBABILITY,
+    "brainteasers": QuestionKind.BRAINTEASER,
+    "leetcode": QuestionKind.LEETCODE,
 }
+"""Practice mirror: attempts on a track whose `plan_track_key` is one of these priority tracks are
+also logged as practice questions of that kind; other tracks (ML, CUDA, agents, …) are not."""
 _OUTCOME = {
     TutorResult.CORRECT: QuestionOutcome.SOLVED,
     TutorResult.CORRECT_TOO_SLOW: QuestionOutcome.SOLVED,
@@ -66,6 +71,10 @@ _OUTCOME = {
 
 
 class TopicNotFoundError(LookupError):
+    pass
+
+
+class TrackNotFoundError(LookupError):
     pass
 
 
@@ -84,7 +93,15 @@ class SessionStateError(Exception):
     pass
 
 
+class TopicArchivedError(SessionStateError):
+    """Logging on an archived topic or track (409); the message says how to restore it."""
+
+
 class TopicExistsError(ValueError):
+    pass
+
+
+class TrackExistsError(ValueError):
     pass
 
 
@@ -120,6 +137,11 @@ def _local(dt: datetime) -> datetime:
     return ensure_utc(dt).astimezone(tz())
 
 
+def _in_scope(topic: TutorTopic) -> bool:
+    """Active topic in an active track: what progress, due items and plans count."""
+    return bool(topic.active) and topic.track.status == TrackStatus.ACTIVE
+
+
 def _session_out(row: TutorSession) -> schemas.SessionOut:
     return schemas.SessionOut(
         id=row.id,
@@ -142,7 +164,7 @@ def _attempt_out(row: TutorAttempt) -> schemas.AttemptOut:
         id=row.id,
         session_id=row.session_id,
         topic_id=row.topic_id,
-        area=row.area,
+        track=row.topic.track.slug,
         topic=row.topic.name,
         item=row.item,
         is_variant_of=row.is_variant_of,
@@ -161,90 +183,382 @@ def _attempt_out(row: TutorAttempt) -> schemas.AttemptOut:
     )
 
 
+def _topic_out(t: TutorTopic) -> schemas.TopicOut:
+    return schemas.TopicOut(
+        id=t.id,
+        track_id=t.track_id,
+        track=t.track.slug,
+        name=t.name,
+        slug=t.slug,
+        sort_order=t.sort_order,
+        active=t.active,
+        archived_at=_local(t.archived_at) if t.archived_at else None,
+        archived=not _in_scope(t),
+        created_at=_local(t.created_at),
+    )
+
+
 class TutorService:
     def __init__(self, session: Session) -> None:
         self.session = session
 
-    # --- topics ---------------------------------------------------------------------
-    def _topic_rows(self, area: TutorArea | None, include_inactive: bool) -> list[TutorTopic]:
-        stmt = select(TutorTopic)
-        if area is not None:
-            stmt = stmt.where(TutorTopic.area == area)
-        if not include_inactive:
-            stmt = stmt.where(TutorTopic.active.is_(True))
+    # --- tracks ---------------------------------------------------------------------
+    def _track_rows(self, include_archived: bool = False) -> list[TutorTrack]:
+        stmt = select(TutorTrack).options(selectinload(TutorTrack.topics))
+        if not include_archived:
+            stmt = stmt.where(TutorTrack.status == TrackStatus.ACTIVE)
         rows = list(self.session.scalars(stmt))
-        rows.sort(key=lambda t: (_AREA_ORDER[t.area], t.sort_order, t.name.lower(), t.id))
+        rows.sort(key=lambda t: (t.status != TrackStatus.ACTIVE, t.sort_order, t.id))
+        return rows
+
+    def _track(self, ref: str | TutorTrack) -> TutorTrack:
+        """A track by slug or name (case-insensitive), archived ones included. An exact slug wins
+        over a slugified reference, which wins over a name match."""
+        if isinstance(ref, TutorTrack):
+            return ref
+        key = ref.strip().lower()
+        slug = slugify(key)
+        rows = self._track_rows(include_archived=True)
+        matchers: list[Callable[[TutorTrack], bool]] = [
+            lambda t: t.slug == key,
+            lambda t: bool(slug) and t.slug == slug,
+            lambda t: t.name.lower() == key,
+        ]
+        for match in matchers:
+            hit = next((t for t in rows if match(t)), None)
+            if hit is not None:
+                return hit
+        active = ", ".join(t.slug for t in self._track_rows()) or "(none)"
+        raise TrackNotFoundError(f"unknown track {ref!r}; active tracks: {active}")
+
+    def _check_track_name(self, name: str, except_id: int | None = None) -> str:
+        """A track name must not resolve to another track by name or by slug (lookups accept
+        either), or `get_track` would pick the wrong one."""
+        name = name.strip()
+        slug = slugify(name)
+        if not slug:
+            raise ValueError("track name must contain a letter or digit")
+        for other in self._track_rows(include_archived=True):
+            if other.id == except_id:
+                continue
+            if slug == other.slug or name.lower() in (other.name.lower(), other.slug):
+                raise TrackExistsError(
+                    f"track name {name!r} clashes with track {other.slug!r} ({other.name})"
+                )
+        return slug
+
+    def _track_out(self, row: TutorTrack) -> schemas.TrackOut:
+        active = sum(1 for t in row.topics if t.active)
+        return schemas.TrackOut(
+            id=row.id,
+            name=row.name,
+            slug=row.slug,
+            description=row.description,
+            colour=row.colour,
+            icon=row.icon,
+            status=row.status,
+            weight=row.weight,
+            target_level=row.target_level,
+            sort_order=row.sort_order,
+            plan_track_key=row.plan_track_key,
+            created_at=_local(row.created_at),
+            archived_at=_local(row.archived_at) if row.archived_at else None,
+            topics_active=active,
+            topics_archived=len(row.topics) - active,
+        )
+
+    def list_tracks(self, include_archived: bool = False) -> list[schemas.TrackOut]:
+        return [self._track_out(t) for t in self._track_rows(include_archived)]
+
+    def get_track(self, ref: str) -> schemas.TrackOut:
+        return self._track_out(self._track(ref))
+
+    def _check_plan_track(self, key: str | None) -> str | None:
+        key = (key or "").strip() or None
+        if key is None:
+            return None
+        try:
+            TracksService(self.session).get_track(key)
+        except PriorityTrackNotFoundError as exc:
+            keys = ", ".join(
+                t.key for t in TracksService(self.session).list_tracks(include_inactive=True)
+            )
+            raise ValueError(f"unknown plan_track_key {key!r}; tracks: {keys}") from exc
+        return key
+
+    def add_track(self, data: schemas.TrackCreate) -> schemas.TrackOut:
+        name = data.name.strip()
+        slug = self._check_track_name(name)
+        top = self.session.scalar(select(func.max(TutorTrack.sort_order)))
+        row = TutorTrack(
+            name=name,
+            slug=slug,
+            description=(data.description or "").strip() or None,
+            colour=(data.colour or "").strip() or None,
+            icon=(data.icon or "").strip() or None,
+            status=TrackStatus.ACTIVE,
+            weight=data.weight,
+            target_level=data.target_level,
+            sort_order=(
+                data.sort_order
+                if data.sort_order is not None
+                else (top + 1 if top is not None else 0)
+            ),
+            plan_track_key=self._check_plan_track(data.plan_track_key),
+            created_at=now_utc(),
+        )
+        self.session.add(row)
+        self.session.commit()
+        return self._track_out(row)
+
+    def update_track(self, ref: str, data: schemas.TrackUpdate) -> schemas.TrackOut:
+        """Changes only the fields sent; the slug never changes (stat sources and plans use it)."""
+        row = self._track(ref)
+        sent = data.model_fields_set
+        if "name" in sent and data.name is not None:
+            self._check_track_name(data.name, except_id=row.id)
+            row.name = data.name.strip()
+        if "description" in sent:
+            row.description = (data.description or "").strip() or None
+        if "colour" in sent:
+            row.colour = (data.colour or "").strip() or None
+        if "icon" in sent:
+            row.icon = (data.icon or "").strip() or None
+        if "weight" in sent and data.weight is not None:
+            row.weight = data.weight
+        if "target_level" in sent and data.target_level is not None:
+            row.target_level = data.target_level
+        if "plan_track_key" in sent:
+            row.plan_track_key = self._check_plan_track(data.plan_track_key)
+        if "sort_order" in sent and data.sort_order is not None:
+            row.sort_order = data.sort_order
+        self.session.commit()
+        return self._track_out(row)
+
+    def archive_track(self, ref: str) -> schemas.TrackOut:
+        """Idempotent. Topics, mastery, attempts and snapshots are untouched."""
+        row = self._track(ref)
+        if row.status != TrackStatus.ARCHIVED:
+            row.status = TrackStatus.ARCHIVED
+            row.archived_at = now_utc()
+            self.session.commit()
+        return self._track_out(row)
+
+    def restore_track(self, ref: str) -> schemas.TrackOut:
+        row = self._track(ref)
+        if row.status != TrackStatus.ACTIVE:
+            row.status = TrackStatus.ACTIVE
+            row.archived_at = None
+            self.session.commit()
+        return self._track_out(row)
+
+    # --- topics ---------------------------------------------------------------------
+    def _topic_rows(
+        self, track: TutorTrack | None = None, include_archived: bool = False
+    ) -> list[TutorTopic]:
+        stmt = select(TutorTopic).options(selectinload(TutorTopic.track))
+        if track is not None:
+            stmt = stmt.where(TutorTopic.track_id == track.id)
+        rows = list(self.session.scalars(stmt))
+        if not include_archived:
+            rows = [t for t in rows if _in_scope(t)]
+        rows.sort(
+            key=lambda t: (
+                t.track.status != TrackStatus.ACTIVE,
+                t.track.sort_order,
+                t.track.id,
+                t.sort_order,
+                t.name.lower(),
+                t.id,
+            )
+        )
         return rows
 
     def list_topics(
-        self, area: TutorArea | None = None, include_inactive: bool = False
+        self, track: str | None = None, include_archived: bool = False
     ) -> list[schemas.TopicOut]:
-        return [
-            schemas.TopicOut.model_validate(t) for t in self._topic_rows(area, include_inactive)
-        ]
+        track_row = self._track(track) if track else None
+        return [_topic_out(t) for t in self._topic_rows(track_row, include_archived)]
 
-    def add_topic(self, area: TutorArea, name: str) -> schemas.TopicOut:
+    def _next_sort_order(self, track: TutorTrack) -> int:
+        top = self.session.scalar(
+            select(func.max(TutorTopic.sort_order)).where(TutorTopic.track_id == track.id)
+        )
+        return (top + 1) if top is not None else 0
+
+    def _slug_clash(self, track: TutorTrack, slug: str, except_id: int | None = None) -> bool:
+        stmt = select(TutorTopic.id).where(TutorTopic.track_id == track.id, TutorTopic.slug == slug)
+        if except_id is not None:
+            stmt = stmt.where(TutorTopic.id != except_id)
+        return self.session.scalar(stmt) is not None
+
+    def add_topic(self, track: str, name: str) -> schemas.TopicOut:
+        track_row = self._track(track)
         name = name.strip()
         slug = slugify(name)
         if not slug:
             raise ValueError("topic name must contain a letter or digit")
-        if self.session.scalar(
-            select(TutorTopic.id).where(TutorTopic.area == area, TutorTopic.slug == slug)
-        ):
-            raise TopicExistsError(f"topic {name!r} already exists in {area.value}")
-        top = self.session.scalar(
-            select(func.max(TutorTopic.sort_order)).where(TutorTopic.area == area)
-        )
+        if self._slug_clash(track_row, slug):
+            raise TopicExistsError(f"topic {name!r} already exists in track {track_row.slug}")
         row = TutorTopic(
-            area=area, name=name, slug=slug, sort_order=(top + 1) if top is not None else 0
+            track_id=track_row.id,
+            name=name,
+            slug=slug,
+            sort_order=self._next_sort_order(track_row),
+            created_at=now_utc(),
         )
         self.session.add(row)
         self.session.commit()
-        return schemas.TopicOut.model_validate(row)
+        self.session.refresh(row)
+        return _topic_out(row)
+
+    def topic_by_ref(self, ref: str) -> TutorTopic:
+        """A topic by numeric id, or by name / slug / `track:slug` (see `resolve_topic`)."""
+        text = ref.strip()
+        if text.isdigit():
+            row = self.session.get(TutorTopic, int(text))
+            if row is None:
+                raise TopicNotFoundError(f"topic {text} not found")
+            return row
+        return self.resolve_topic(text)
 
     def update_topic(
         self,
-        topic_id: int,
+        ref: str,
         name: str | None = None,
         active: bool | None = None,
         sort_order: int | None = None,
     ) -> schemas.TopicOut:
-        row = self.session.get(TutorTopic, topic_id)
-        if row is None:
-            raise TopicNotFoundError(f"topic {topic_id} not found")
+        row = self.topic_by_ref(ref)
         if name is not None:
             slug = slugify(name)
             if not slug:
                 raise ValueError("topic name must contain a letter or digit")
-            clash = self.session.scalar(
-                select(TutorTopic.id).where(
-                    TutorTopic.area == row.area, TutorTopic.slug == slug, TutorTopic.id != row.id
-                )
-            )
-            if clash:
-                raise TopicExistsError(f"topic {name!r} already exists in {row.area.value}")
+            if self._slug_clash(row.track, slug, except_id=row.id):
+                raise TopicExistsError(f"topic {name!r} already exists in track {row.track.slug}")
             row.name, row.slug = name.strip(), slug
         if active is not None:
-            row.active = active
+            self._set_topic_active(row, active)
         if sort_order is not None:
             row.sort_order = sort_order
         self.session.commit()
-        return schemas.TopicOut.model_validate(row)
+        return _topic_out(row)
 
-    def resolve_topic(self, area: TutorArea, name_or_slug: str) -> TutorTopic:
-        key = name_or_slug.strip().lower()
+    def _set_topic_active(self, row: TutorTopic, active: bool) -> None:
+        if active and not row.active:
+            row.active = True
+            row.archived_at = None
+        elif not active and row.active:
+            row.active = False
+            row.archived_at = now_utc()
+
+    def archive_topic(self, ref: str) -> schemas.TopicOut:
+        row = self.topic_by_ref(ref)
+        self._set_topic_active(row, False)
+        self.session.commit()
+        return _topic_out(row)
+
+    def restore_topic(self, ref: str) -> schemas.TopicOut:
+        """Refused while the topic's track is archived: restoring the topic alone would change
+        nothing visible, so the message names the track to restore first."""
+        row = self.topic_by_ref(ref)
+        if row.track.status != TrackStatus.ACTIVE:
+            raise TopicArchivedError(
+                f"topic {row.name!r} is in the archived track {row.track.slug!r}; call "
+                f"restore_track({row.track.slug!r}) first"
+            )
+        self._set_topic_active(row, True)
+        self.session.commit()
+        return _topic_out(row)
+
+    def move_topic(self, ref: str, track: str) -> schemas.TopicOut:
+        """Moves a topic (with its mastery and attempts) to another track; 409 on a slug clash."""
+        row = self.topic_by_ref(ref)
+        target = self._track(track)
+        if target.id != row.track_id:
+            if self._slug_clash(target, row.slug):
+                raise TopicExistsError(f"topic {row.name!r} already exists in track {target.slug}")
+            row.track_id = target.id
+            row.track = target
+            row.sort_order = self._next_sort_order(target)
+            self.session.commit()
+            self.session.refresh(row)
+        return _topic_out(row)
+
+    def resolve_topic(self, ref: str, track: str | TutorTrack | None = None) -> TutorTopic:
+        """A topic by name or slug, across tracks: `"hashing"`, `"ml-frameworks-pytorch:cnn"`,
+        `"ML frameworks (PyTorch)/CNN"`. Active topics in active tracks win over archived ones;
+        a reference that still matches topics in several tracks raises ValueError naming them
+        (`track:slug`); nothing matching raises TopicNotFoundError."""
+        text = ref.strip()
+        want: TutorTrack | None = self._track(track) if track is not None else None
+        rows = self._matching_topics(text, want)
+        scope = want  # the track an error message should point at
+        if not rows:
+            # "track:topic" / "track/topic" — but names may contain "/" ("Conditional/Bayes"),
+            # so a prefix only counts when it names a track.
+            for sep in (":", "/"):
+                prefix, found, rest = text.partition(sep)
+                if not found or not prefix.strip() or not rest.strip():
+                    continue
+                try:
+                    prefixed = self._track(prefix.strip())
+                except TrackNotFoundError:
+                    continue
+                scope = prefixed
+                rows = self._matching_topics(rest.strip(), prefixed)
+                if rows:
+                    want = prefixed
+                    break
+        if not rows:
+            where = f" in track {scope.slug}" if scope is not None else ""
+            names = ", ".join(t.name for t in self._topic_rows(scope)) or "(none)"
+            raise TopicNotFoundError(f"unknown topic {ref!r}{where}; active topics: {names}")
+        live = [t for t in rows if _in_scope(t)]
+        chosen = live or rows
+        if len({t.track_id for t in chosen}) > 1:
+            options = ", ".join(f"{t.track.slug}:{t.slug}" for t in chosen)
+            raise ValueError(f"topic {ref!r} exists in several tracks; use one of: {options}")
+        return chosen[0]
+
+    def _matching_topics(self, text: str, track: TutorTrack | None) -> list[TutorTopic]:
+        key = text.lower()
         slug = slugify(key)
-        rows = [t for t in self._topic_rows(area, True)]
-        for want_active in (True, False):
-            for t in rows:
-                if t.active is want_active and (
-                    t.name.lower() == key or t.slug == key or (slug and t.slug == slug)
-                ):
-                    return t
-        names = ", ".join(t.name for t in rows if t.active) or "(none)"
-        raise TopicNotFoundError(
-            f"unknown {area.value} topic {name_or_slug!r}; active topics: {names}"
+        return [
+            t
+            for t in self._topic_rows(track, include_archived=True)
+            if t.name.lower() == key or t.slug == key or (slug and t.slug == slug)
+        ]
+
+    def resolve_topic_slug(self, ref: str, track: str | None = None) -> schemas.TopicOut:
+        """`resolve_topic` for other modules (the planner): the topic as `TopicOut`."""
+        return _topic_out(self.resolve_topic(ref, track))
+
+    def topics_by_ids(self, topic_ids: list[int]) -> list[schemas.TopicOut]:
+        """The topics with these ids (missing ids absent), archived ones included."""
+        ids = sorted({int(i) for i in topic_ids})
+        if not ids:
+            return []
+        stmt = (
+            select(TutorTopic)
+            .options(selectinload(TutorTopic.track))
+            .where(TutorTopic.id.in_(ids))
+            .order_by(TutorTopic.id)
         )
+        return [_topic_out(t) for t in self.session.scalars(stmt)]
+
+    @staticmethod
+    def _require_live(topic: TutorTopic) -> None:
+        if topic.track.status != TrackStatus.ACTIVE:
+            raise TopicArchivedError(
+                f"track {topic.track.slug!r} ({topic.track.name}) is archived; call "
+                f"restore_track({topic.track.slug!r}) before logging attempts on {topic.name!r}"
+            )
+        if not topic.active:
+            raise TopicArchivedError(
+                f"topic {topic.name!r} ({topic.track.slug}:{topic.slug}) is archived; call "
+                f"restore_topic({topic.slug!r}) to log attempts on it again"
+            )
 
     # --- sessions -------------------------------------------------------------------
     def _get_session(self, session_id: int) -> TutorSession:
@@ -401,12 +715,12 @@ class TutorService:
         )
         by_result = {r: 0 for r in TutorResult}
         tags = {t: 0 for t in TutorErrorTag}
-        topics: dict[tuple[TutorArea, str], int] = {}
+        topics: dict[tuple[str, str], int] = {}
         for a in attempts:
             by_result[a.result] += 1
             for t in a.error_tags:
                 tags[TutorErrorTag(t)] += 1
-            key = (a.area, a.topic.name)
+            key = (a.topic.track.slug, a.topic.name)
             topics[key] = topics.get(key, 0) + 1
         n = len(attempts)
         timed = [a for a in attempts if a.time_seconds is not None]
@@ -421,7 +735,7 @@ class TutorService:
             pct_on_target=round(100 * on_target / len(timed)) if timed else None,
             error_tag_counts=tags,
             topics=[
-                schemas.SessionTopicCount(area=k[0], topic=k[1], attempts=v)
+                schemas.SessionTopicCount(track=k[0], topic=k[1], attempts=v)
                 for k, v in topics.items()
             ],
             duration_minutes=round(max(0.0, minutes), 1),
@@ -429,7 +743,8 @@ class TutorService:
 
     # --- attempts -------------------------------------------------------------------
     def log_attempt(self, data: schemas.AttemptCreate) -> schemas.AttemptOut:
-        """`data.session_id=None` logs into the currently open session."""
+        """`data.session_id=None` logs into the currently open session. An archived topic or
+        track is refused (TopicArchivedError, 409) with the restore call to make."""
         if data.session_id is None:
             sess = self._require_open()
         else:
@@ -450,7 +765,8 @@ class TutorService:
         self, sess: TutorSession, data: schemas.AttemptBase, attempted_at: datetime
     ) -> schemas.AttemptOut:
         parent = self._check_variant(data.is_variant_of)
-        topic = self.resolve_topic(data.area, data.topic)
+        topic = self.resolve_topic(data.topic, data.track)
+        self._require_live(topic)
         day = day_key_for(attempted_at)
         interval = review_interval(
             data.result,
@@ -463,7 +779,6 @@ class TutorService:
         row = TutorAttempt(
             session_id=sess.id,
             topic_id=topic.id,
-            area=data.area,
             item=item,
             is_variant_of=data.is_variant_of,
             result=data.result,
@@ -505,23 +820,26 @@ class TutorService:
         for topic_id in touched:
             self._refresh_next_due(topic_id)
 
+        # Practice mirror for tracks filed under a practice priority track (see MIRROR_KINDS).
         # One commit (inside log_question) covers attempt, supersede, mastery and the question.
-        minutes = round(data.time_seconds / 60, 1) if data.time_seconds else None
-        question = PracticeService(self.session).log_question(
-            QuestionCreate(
-                kind=_KIND[data.area],
-                source=SOURCE,
-                title=item[:200],
-                topics=[data.area.value.lower(), topic.slug],
-                difficulty=3,
-                outcome=_OUTCOME[data.result],
-                time_minutes=minutes,
-                insight=data.notes[:2000] if data.notes else None,
-                logged_at=attempted_at,
-                auto_enqueue=False,
+        kind = MIRROR_KINDS.get(topic.track.plan_track_key or "")
+        if kind is not None:
+            minutes = round(data.time_seconds / 60, 1) if data.time_seconds else None
+            question = PracticeService(self.session).log_question(
+                QuestionCreate(
+                    kind=kind,
+                    source=SOURCE,
+                    title=item[:200],
+                    topics=[topic.track.slug, topic.slug],
+                    difficulty=3,
+                    outcome=_OUTCOME[data.result],
+                    time_minutes=minutes,
+                    insight=data.notes[:2000] if data.notes else None,
+                    logged_at=attempted_at,
+                    auto_enqueue=False,
+                )
             )
-        )
-        row.question_id = question.id
+            row.question_id = question.id
         self.session.commit()
         return _attempt_out(row)
 
@@ -541,19 +859,27 @@ class TutorService:
         )
         self._mastery_row(topic_id).next_due = due
 
-    def due_items(self, as_of: DayKey | None = None) -> list[schemas.DueItemOut]:
+    def due_items(
+        self, as_of: DayKey | None = None, include_archived: bool = False
+    ) -> list[schemas.DueItemOut]:
+        """Unsuperseded attempts due on or before `as_of`; by default only on active topics of
+        active tracks (an archived track's reviews are parked with it)."""
         as_of = as_of or _today()
         stmt = (
             select(TutorAttempt)
+            .join(TutorAttempt.topic)
+            .join(TutorTopic.track)
             .where(TutorAttempt.superseded_by.is_(None), TutorAttempt.next_due <= as_of)
             .order_by(TutorAttempt.next_due, TutorAttempt.attempted_at, TutorAttempt.id)
         )
+        if not include_archived:
+            stmt = stmt.where(TutorTopic.active.is_(True), TutorTrack.status == TrackStatus.ACTIVE)
         today = parse_day_key(as_of)
         return [
             schemas.DueItemOut(
                 attempt_id=a.id,
                 session_id=a.session_id,
-                area=a.area,
+                track=a.topic.track.slug,
                 topic=a.topic.name,
                 item=a.item,
                 result=a.result,
@@ -578,39 +904,14 @@ class TutorService:
         stmt = select(TutorAttempt).where(TutorAttempt.id.in_(ids)).order_by(TutorAttempt.id)
         return [_attempt_out(a) for a in self.session.scalars(stmt)]
 
-    def resolve_topic_slug(self, ref: str, area: TutorArea | None = None) -> schemas.TopicOut:
-        """A topic by slug (or name) across areas: `"hashing"`, `"Code:hashing"`, `"Code/hashing"`.
-        A bare slug that exists in several areas needs the area prefix (or `area`), otherwise
-        ValueError; an unknown slug raises TopicNotFoundError."""
-        text = ref.strip()
-        want_area = area
-        if ":" in text or "/" in text:
-            prefix, _, rest = text.replace("/", ":").partition(":")
-            want_area = schemas.TopicCreate(area=prefix.strip(), name="x").area
-            text = rest.strip()
-        key = text.lower()
-        slug = slugify(key)
-        rows = [
-            t
-            for t in self._topic_rows(want_area, True)
-            if t.slug == key or t.slug == slug or t.name.lower() == key
-        ]
-        active = [t for t in rows if t.active]
-        rows = active or rows
-        if not rows:
-            raise TopicNotFoundError(f"unknown topic slug {ref!r} (see list_topics)")
-        if len({t.area for t in rows}) > 1:
-            areas = ", ".join(f"{t.area.value}:{t.slug}" for t in rows)
-            raise ValueError(f"topic slug {ref!r} exists in several areas; use one of: {areas}")
-        return schemas.TopicOut.model_validate(rows[0])
-
     # --- mastery --------------------------------------------------------------------
     def _mastery_out(
         self, topic: TutorTopic, m: TutorMastery | None, attempts: int = 0
     ) -> schemas.MasteryOut:
         level = m.level if m else 0
         return schemas.MasteryOut(
-            area=topic.area,
+            topic_id=topic.id,
+            track=topic.track.slug,
             topic=topic.name,
             slug=topic.slug,
             level=level,
@@ -619,6 +920,7 @@ class TutorService:
             next_due=m.next_due if m else None,
             notes=m.notes if m else None,
             attempts=attempts,
+            archived=not _in_scope(topic),
         )
 
     def _attempt_counts(self) -> dict[int, int]:
@@ -629,21 +931,25 @@ class TutorService:
         )
         return {int(topic_id): int(n) for topic_id, n in rows}
 
-    def mastery(self) -> list[schemas.MasteryOut]:
-        """One row per active topic, with the attempt count the profile's stats radar uses."""
-        rows = {m.topic_id: m for m in self.session.scalars(select(TutorMastery))}
+    def _mastery_map(self) -> dict[int, TutorMastery]:
+        return {m.topic_id: m for m in self.session.scalars(select(TutorMastery))}
+
+    def mastery(self, include_archived: bool = False) -> list[schemas.MasteryOut]:
+        """One row per topic in scope (active topics of active tracks, or all with
+        `include_archived`), with the attempt count the profile's stats use."""
+        rows = self._mastery_map()
         counts = self._attempt_counts()
         return [
             self._mastery_out(t, rows.get(t.id), counts.get(t.id, 0))
-            for t in self._topic_rows(None, False)
+            for t in self._topic_rows(None, include_archived)
         ]
 
     def update_mastery(
-        self, area: TutorArea, topic: str, level: int, notes: str | None = None
+        self, topic: str, level: int, notes: str | None = None, track: str | None = None
     ) -> schemas.MasteryOut:
         if level not in MASTERY_LABELS:
             raise ValueError("level must be between 0 and 4")
-        t = self.resolve_topic(area, topic)
+        t = self.resolve_topic(topic, track)
         m = self._mastery_row(t.id)
         m.level = level
         if notes is not None:
@@ -652,11 +958,78 @@ class TutorService:
         self.session.commit()
         return self._mastery_out(t, m, self._attempt_counts().get(t.id, 0))
 
+    # --- progress -------------------------------------------------------------------
+    def progress(self, include_archived: bool = False) -> schemas.ProgressOut:
+        """Per-track progress (README "Progress") and the overall figure over ACTIVE tracks.
+        Archived tracks are listed only with `include_archived`, with their frozen levels, and
+        never count towards `overall`. Archived topics never count."""
+        mastery = self._mastery_map()
+        counts = self._attempt_counts()
+        tracks: list[schemas.TrackProgressOut] = []
+        exact: list[
+            tuple[float | None, float]
+        ] = []  # unrounded (progress, weight) of active tracks
+        for track in self._track_rows(include_archived):
+            live = [t for t in track.topics if t.active]
+            levels = [mastery[t.id].level if t.id in mastery else 0 for t in live]
+            seen = sum(
+                1
+                for t in live
+                if t.id in mastery and (mastery[t.id].level > 0 or mastery[t.id].last_seen)
+            )
+            pct = progress.track_progress(levels, track.target_level)
+            mean = progress.mean_level(levels)
+            if track.status == TrackStatus.ACTIVE:
+                exact.append((pct, track.weight))
+            ordered = live + [t for t in track.topics if not t.active]
+            tracks.append(
+                schemas.TrackProgressOut(
+                    id=track.id,
+                    slug=track.slug,
+                    name=track.name,
+                    status=track.status,
+                    colour=track.colour,
+                    weight=track.weight,
+                    target_level=track.target_level,
+                    sort_order=track.sort_order,
+                    progress=round(pct, 1) if pct is not None else None,
+                    mean_level=round(mean, 2) if mean is not None else None,
+                    topics=len(live),
+                    topics_seen=seen,
+                    attempts=sum(counts.get(t.id, 0) for t in live),
+                    topic_levels=[
+                        schemas.TopicLevelOut(
+                            topic_id=t.id,
+                            name=t.name,
+                            slug=t.slug,
+                            level=mastery[t.id].level if t.id in mastery else 0,
+                            label=MASTERY_LABELS[mastery[t.id].level if t.id in mastery else 0],
+                            attempts=counts.get(t.id, 0),
+                            active=t.active,
+                        )
+                        for t in ordered
+                    ],
+                )
+            )
+        overall = progress.overall_progress(exact)
+        return schemas.ProgressOut(
+            computed_at=_local(now_utc()),
+            day_key=today_key(),
+            overall=round(overall, 1) if overall is not None else None,
+            tracks=tracks,
+            include_archived=include_archived,
+        )
+
     # --- error tags -----------------------------------------------------------------
     def error_tag_counts(
-        self, since: DayKey | None = None, last_n_sessions: int | None = None
+        self,
+        since: DayKey | None = None,
+        last_n_sessions: int | None = None,
+        include_archived: bool = False,
     ) -> schemas.ErrorTagCounts:
-        stmt = select(TutorAttempt)
+        stmt = select(TutorAttempt).join(TutorAttempt.topic).join(TutorTopic.track)
+        if not include_archived:
+            stmt = stmt.where(TutorTopic.active.is_(True), TutorTrack.status == TrackStatus.ACTIVE)
         session_ids: list[int] | None = None
         if last_n_sessions is not None:
             session_ids = list(
@@ -706,7 +1079,7 @@ class TutorService:
         started = ensure_utc(data.started_at) if data.started_at else now
         ended = ensure_utc(data.ended_at) if data.ended_at else now
         for a in data.attempts:  # fail before writing anything
-            self.resolve_topic(a.area, a.topic)
+            self._require_live(self.resolve_topic(a.topic, a.track))
             self._check_variant(a.is_variant_of)
         row = TutorSession(
             mode=data.mode,
@@ -727,13 +1100,40 @@ class TutorService:
 
 
 def seed(session: Session, data: dict[str, Any]) -> int:
+    """`data["tracks"]`: `[{name, description?, colour?, weight?, target_level?, plan_track_key?,
+    topics: [name, …]}]`. Inserts missing tracks (by slug) and missing topics (by slug within the
+    track); never changes existing rows. A legacy `data["topics"]` list of `{area, name}` is mapped
+    through `legacy.classify`. Returns the number of rows inserted."""
     svc = TutorService(session)
     inserted = 0
-    for entry in data.get("topics", []):
-        area = schemas.TopicCreate.model_validate(entry)
-        try:
-            svc.add_topic(area.area, area.name)
-        except TopicExistsError:
-            continue
-        inserted += 1
+    entries: list[dict[str, Any]] = list(data.get("tracks") or [])
+    for entry in data.get("topics") or []:  # legacy seed shape
+        track, name = legacy.classify(str(entry.get("area", "Code")), str(entry["name"]))
+        bucket = next((e for e in entries if slugify(str(e["name"])) == track.slug), None)
+        if bucket is None:
+            bucket = {
+                "name": track.name,
+                "description": track.description,
+                "plan_track_key": track.plan_track_key,
+                "topics": [],
+            }
+            entries.append(bucket)
+        bucket.setdefault("topics", []).append(name)
+    existing = {t.slug: t for t in svc._track_rows(include_archived=True)}
+    # A topic slug that exists in ANY track is left alone, so a topic moved to another track in
+    # the app is not re-created in its seed track. (A renamed topic is a new slug: edit the yaml.)
+    known_slugs = {t.slug for t in svc._topic_rows(None, include_archived=True)}
+    for entry in entries:
+        spec = schemas.TrackCreate.model_validate({k: v for k, v in entry.items() if k != "topics"})
+        slug = slugify(spec.name)
+        if slug not in existing:
+            svc.add_track(spec)
+            inserted += 1
+        for name in entry.get("topics") or []:
+            topic_slug = slugify(str(name))
+            if topic_slug in known_slugs:
+                continue
+            svc.add_topic(slug, str(name))
+            known_slugs.add(topic_slug)
+            inserted += 1
     return inserted

@@ -25,8 +25,9 @@ from backend.modules.profile.service import (
 from backend.modules.profile.tests.conftest import FakeClock, self_source
 from backend.modules.tracks.schemas import CurriculumItemCreate, CurriculumProgress, TrackCreate
 from backend.modules.tracks.service import TracksService
-from backend.modules.tutor.enums import TutorArea, TutorResult, TutorSessionMode
+from backend.modules.tutor.enums import TutorResult, TutorSessionMode
 from backend.modules.tutor.schemas import AttemptCreate
+from backend.modules.tutor.schemas import TrackCreate as TutorTrackCreate
 from backend.modules.tutor.service import TutorService
 
 Maker = Callable[..., list[schemas.StatAttributeOut]]
@@ -42,13 +43,23 @@ def src(kind: StatSourceKind, ref: str | None = None, **kw: Any) -> schemas.Stat
     return schemas.StatSourceIn(kind=kind, ref=ref, **kw)
 
 
-def log_attempts(db: Session, area: TutorArea, topic: str, n: int) -> None:
+def make_track(db: Session, name: str = "Probability") -> TutorService:
+    tutor = TutorService(db)
+    tutor.add_track(TutorTrackCreate(name=name))
+    return tutor
+
+
+def log_attempts(db: Session, track: str, topic: str, n: int) -> None:
     tutor = TutorService(db)
     tutor.start_session(TutorSessionMode.DRILL_MIX, "test")
     for i in range(n):
         tutor.log_attempt(
             AttemptCreate(
-                area=area, topic=topic, item=f"q{i}", result=TutorResult.CORRECT, target_seconds=60
+                track=track,
+                topic=topic,
+                item=f"q{i}",
+                result=TutorResult.CORRECT,
+                target_seconds=60,
             )
         )
     tutor.end_session(None)
@@ -57,21 +68,21 @@ def log_attempts(db: Session, area: TutorArea, topic: str, n: int) -> None:
 # --- radar with real sibling data ------------------------------------------------------
 
 
-def test_radar_tutor_area_from_mastery(db: Session) -> None:
-    tutor = TutorService(db)
-    tutor.add_topic(TutorArea.PROB, "Bayes")
-    tutor.add_topic(TutorArea.PROB, "Combinatorics")
-    tutor.add_topic(TutorArea.PROB, "Untouched")
-    tutor.update_mastery(TutorArea.PROB, "Bayes", 4)
-    tutor.update_mastery(TutorArea.PROB, "Combinatorics", 2)
-    log_attempts(db, TutorArea.PROB, "Bayes", 4)
+def test_radar_tutor_track_from_mastery(db: Session) -> None:
+    tutor = make_track(db)
+    tutor.add_topic("Probability", "Bayes")
+    tutor.add_topic("Probability", "Combinatorics")
+    tutor.add_topic("Probability", "Untouched")
+    tutor.update_mastery("Bayes", 4)
+    tutor.update_mastery("Combinatorics", 2)
+    log_attempts(db, "Probability", "Bayes", 4)
     svc = ProfileService(db)
-    svc.create_attribute(attr("prob", src(StatSourceKind.TUTOR_AREA, "prob")))
+    svc.create_attribute(attr("prob", src(StatSourceKind.TUTOR_TRACK, "Probability")))
     (axis,) = svc.skill_radar()
     assert axis.score == 75.0
     assert axis.confidence == 0.1  # 4 attempts / 40
-    assert axis.basis == "Prob: 2/3 topics seen, mean 3.0/4; 4 attempts"
-    assert svc.get_attribute("prob").sources[0].ref == "Prob"  # canonical case
+    assert axis.basis == "probability: 2/3 topics seen, mean 3.0/4; 4 attempts"
+    assert svc.get_attribute("prob").sources[0].ref == "probability"  # canonical slug
 
 
 def test_radar_track_practice_window_and_outcomes(db: Session, clock: FakeClock) -> None:
@@ -173,10 +184,10 @@ def test_attribute_crud_and_validation(db: Session, make_attrs: Maker) -> None:
         svc.create_attribute(attr("a1"))
     with pytest.raises(AttributeNotFoundError):
         svc.get_attribute("zz")
-    with pytest.raises(ValueError, match="tutor_area ref"):
-        svc.create_attribute(attr("bad", src(StatSourceKind.TUTOR_AREA, "Nope")))
-    with pytest.raises(ValueError, match="tutor_area ref"):
-        svc.create_attribute(attr("bad", src(StatSourceKind.TUTOR_AREA)))
+    with pytest.raises(ValueError, match="unknown learning track"):
+        svc.create_attribute(attr("bad", src(StatSourceKind.TUTOR_TRACK, "Nope")))
+    with pytest.raises(ValueError, match="tutor_track needs"):
+        svc.create_attribute(attr("bad", src(StatSourceKind.TUTOR_TRACK)))
     for kind in (StatSourceKind.TRACK_PRACTICE, StatSourceKind.TRACK_PROGRESS):
         with pytest.raises(ValueError, match="track key"):
             svc.create_attribute(attr("bad", src(kind, "  ")))
@@ -184,17 +195,18 @@ def test_attribute_crud_and_validation(db: Session, make_attrs: Maker) -> None:
 
 
 def test_sources_ignore_irrelevant_fields(db: Session) -> None:
+    make_track(db, "Code")
     svc = ProfileService(db)
     out = svc.create_attribute(
         attr(
             "x",
             src(StatSourceKind.TRACK_PROGRESS, "t", topic_prefix="ML:", window_days=5, value=9),
-            src(StatSourceKind.TUTOR_AREA, "code", topic_prefix=" ML: ", exclude_prefix=""),
+            src(StatSourceKind.TUTOR_TRACK, "code", topic_prefix=" ML: ", exclude_prefix=""),
         )
     )
     a, b = out.sources
     assert (a.topic_prefix, a.window_days, a.value) == (None, None, None)
-    assert (b.ref, b.topic_prefix, b.exclude_prefix, b.sort_order) == ("Code", "ML:", None, 1)
+    assert (b.ref, b.topic_prefix, b.exclude_prefix, b.sort_order) == ("code", "ML:", None, 1)
 
 
 def test_self_rating_value_day(db: Session, make_attrs: Maker, clock: FakeClock) -> None:
@@ -269,11 +281,16 @@ def test_include_inactive_listing(db: Session, make_attrs: Maker) -> None:
 
 def test_snapshot_is_immutable_history(db: Session, make_attrs: Maker, clock: FakeClock) -> None:
     make_attrs(3)
-    tutor = TutorService(db)
-    tutor.add_topic(TutorArea.PROB, "Bayes")
+    tutor = make_track(db)
+    tutor.add_topic("Probability", "Bayes")
     svc = ProfileService(db)
     svc.create_attribute(
-        attr("prob", src(StatSourceKind.TUTOR_AREA, "Prob"), name="Probability", sort_order=10)
+        attr(
+            "prob",
+            src(StatSourceKind.TUTOR_TRACK, "Probability"),
+            name="Probability",
+            sort_order=10,
+        )
     )
     snap = svc.take_snapshot(label="before", note="n")
     assert snap.trigger == SnapshotTrigger.MANUAL and snap.day_key == "2026-11-11"
@@ -283,8 +300,8 @@ def test_snapshot_is_immutable_history(db: Session, make_attrs: Maker, clock: Fa
     svc.update_attribute(
         "a1", schemas.StatAttributeUpdate(name="Renamed", sources=[self_source(99)])
     )
-    tutor.update_mastery(TutorArea.PROB, "Bayes", 4)
-    log_attempts(db, TutorArea.PROB, "Bayes", 3)
+    tutor.update_mastery("Bayes", 4)
+    log_attempts(db, "Probability", "Bayes", 3)
     again = svc.get_snapshot(snap.id)
     assert again == snap
     assert again.values[0].attribute_name == "Attr 1" and again.values[0].score == 10.0
@@ -423,12 +440,12 @@ SEED: dict[str, Any] = {
         {
             "key": "probability",
             "name": "Probability",
-            "sources": [{"kind": "tutor_area", "ref": "Prob"}],
+            "sources": [{"kind": "tutor_track", "ref": "probability"}],
         },
         {
             "key": "dsa",
             "name": "DSA",
-            "sources": [{"kind": "tutor_area", "ref": "Code", "exclude_prefix": "ML:"}],
+            "sources": [{"kind": "tutor_track", "ref": "code", "exclude_prefix": "ML:"}],
         },
         {"key": "me", "name": "Me", "sources": [{"kind": "self_rating", "fallback": True}]},
     ]

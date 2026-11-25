@@ -12,6 +12,7 @@ Approved plan: `~/.claude/plans/peaceful-crafting-clover.md`.
 | M2 learning engine | **done** | SRS, projects, applications, brain gym, rule-based draft generator; reviewer findings fixed; migration `6a64642dae9e` |
 | M3 self-knowledge | **stats radar done** (2026-11-15) | Profile → Stats radar + immutable snapshots shipped first (migration `b603b06f5df7`); focus analytics, weekly review, export still open |
 | Day plans (chat ↔ planner) | **done** (2026-11-17) | Today view by date, `set_day_plan`/`get_day_plan`/`update_block`/`move_block`/`carry_over` MCP tools, tutor sessions linked to blocks; migrations `f9a28c4b6a93`, `3c7d1e5a9b42` (kind-first tracks) |
+| Learning tracks (tutor) | **done** (2026-11-25) | editable `tutor_tracks` replace the Prob/Stats/Fin/Code areas; per-track + overall progress, archive/restore, Profile → Learning progress, Settings → Learning tracks, 8 new MCP tools; migration `7d2e4f1a9c03` |
 | M4 agents | — | planner/review/profiler/curriculum agents, Anthropic backend |
 
 ## Commands
@@ -66,11 +67,11 @@ data/            (gitignored) focusos.db, backups/, server.log
 | tracks | tracks (seeded), curriculum items + progress log (TradingInterview); projects in M2 | ✓ M1, projects ✓ M2 | CurriculumItemUpdated, ProjectLogged | — |
 | braingym | cube timer + algorithms, chess log | ✓ M2 | CubeSolveLogged, ChessEntryLogged | — |
 | applications | job pipeline | ✓ M2 | ApplicationUpdated | — |
-| planner | day plan, blocks, start/skip/smallest-action, MVD, stats; draft generator in M2; **day plans** (2026-11): header (summary/window/hard stop/deferred/revision), block notes/area/mode/optional/priority, tutor topic + due-item links, idempotent `PUT /day`, `GET /day` view with coverage, update/move/carry-over, tutor-session handlers | ✓ M1, generate ✓ M2, day plans ✓ 2026-11 | PlanCreated, BlockStarted/Completed/Skipped | SessionCompleted, TutorSessionStarted/Ended, tutor (`due_items`, `mastery`, `sessions_for_blocks`, `attempts_by_ids`, `resolve_topic_slug`) |
+| planner | day plan, blocks, start/skip/smallest-action, MVD, stats; draft generator in M2; **day plans** (2026-11): header (summary/window/hard stop/deferred/revision), block notes/learning_track/mode/optional/priority, tutor topic (by opaque topic id) + due-item links, idempotent `PUT /day`, `GET /day` view with coverage, update/move/carry-over, tutor-session handlers | ✓ M1, generate ✓ M2, day plans ✓ 2026-11 | PlanCreated, BlockStarted/Completed/Skipped | SessionCompleted, TutorSessionStarted/Ended, tutor (`due_items`, `mastery`, `sessions_for_blocks`, `attempts_by_ids`, `resolve_topic_slug`, `topics_by_ids`, `get_track`) |
 | review | morning plan, shutdown (+backup); weekly review in M3 | ✓ M1 (weekly M3) | MorningPlanDone, DayShutdown, WeeklyReviewCompleted (M3) | — |
-| profile | **stats radar**: configurable attributes + weighted sources, 0–100 scoring with confidence/basis, immutable snapshots + history; best hours; focus analytics + operating manual in M3 | stats ✓ 2026-11, rest M3 | — | DayShutdown, TutorSessionEnded (M3: Session/Question/Habit/Block) |
+| profile | **stats radar**: configurable attributes + weighted sources (`tutor_track`, `track_practice`, `track_progress`, `self_rating`), 0–100 scoring with confidence/basis, immutable snapshots (+ per-track progress rows and an overall figure since 2026-11-25) + attribute/track history; best hours; focus analytics + operating manual in M3 | stats ✓ 2026-11, rest M3 | — | DayShutdown, TutorSessionEnded (M3: Session/Question/Habit/Block) |
 | agents | providers none/ollama (anthropic M4), CoachAgent, proposals, run log, worker thread | ✓ M1 (4 agents M4) | ProposalDecided | BlockSkipped, DayShutdown |
-| tutor | Claude-tutor sessions (optionally linked to a planner block via `plan_block_id`), attempts (hint rung, error tags), editable topics, mastery, habit notes, review rule; mirrors attempts into practice; `delete_session` for empty sessions | ✓ M2.5 | TutorSessionStarted, TutorSessionEnded (practice publishes QuestionLogged for mirrors) | practice (`log_question`) |
+| tutor | **learning tracks** (editable, weighted, archivable groups of topics; per-track + overall progress), Claude-tutor sessions (optionally linked to a planner block via `plan_block_id`), attempts (hint rung, error tags), topics (move/archive/restore), mastery, habit notes, review rule; mirrors attempts on practice-kind tracks into practice; `delete_session` for empty sessions | ✓ M2.5, tracks ✓ 2026-11-25 | TutorSessionStarted, TutorSessionEnded (practice publishes QuestionLogged for mirrors) | practice (`log_question`), tracks (`get_track` validates `plan_track_key`) |
 
 Frontend features (`src/features/`): today (composition), focus, habits, practice, tracks, planner, review,
 settings, agents — M1; applications, braingym — M2 (practice review dialog and tracks projects section too);
@@ -154,7 +155,7 @@ another module; they list such needs under "Needs from integration".
 - 2026-11-17 **Day plans extend the planner; no `day_plans` table.** A chat spec asked for `day_plans`/`plan_blocks`
   keyed by date with topic/item/session link tables. The planner already had exactly that shape (`plans.day_key`
   unique, `plan_blocks`), so the feature extends it instead of adding a second plan per day: new plan columns
-  (`summary`, `work_window_start`, `hard_stop`, `deferred_notes`, `revision`), new block columns (`notes`, `area`,
+  (`summary`, `work_window_start`, `hard_stop`, `deferred_notes`, `revision`), new block columns (`notes`, `area` (now `learning_track`),
   `mode`, `optional`, `priority`, `status_note`, `moved_to_block_id`, `actual_start/end`, `external_id`),
   `plan_block_topics` / `plan_block_items` (slugs and attempt ids as strings/ints — no cross-module FKs), and
   `tutor_sessions.plan_block_id` (opaque, like `focus_sessions.plan_block_id`) instead of a `plan_block_sessions`
@@ -196,6 +197,36 @@ another module; they list such needs under "Needs from integration".
   as before. The old rule filed project time under leetcode and buffers under applications. Migration
   `3c7d1e5a9b42` re-filed chat-written blocks only (draft/manual plans chose tracks explicitly). The editor only
   demands a track for focus/review/habit rows.
+- 2026-11-25 **Learning tracks replace the tutor's area enum.** `TutorArea` (Prob/Stats/Fin/Code) was baked
+  into topics, attempts, the MCP tool schemas, the planner (`area`, area → track rule, `plan_block_topics`),
+  the stats radar (`tutor_area` sources with name prefixes) and the frontend. It is now an editable entity:
+  `tutor_tracks` (slug, status active|archived, weight, target_level, `plan_track_key` = the priority track
+  day plans and the practice mirror file the work under). Rules: topics belong to one track; archiving never
+  deletes (mastery, attempts, snapshots stay) and `include_archived` flags bring archived rows back into
+  `mastery` / `due_items` / `error_tag_counts` / `progress` / `get_stats`; `log_attempt` on an archived topic
+  is a 409 naming `restore_topic` / `restore_track`. Progress (`tutor/progress.py`): topic = min(1,
+  level/target), track = mean over active topics (no topics → None, excluded), overall = weight-weighted mean
+  of active tracks. Planner: blocks carry `learning_track` (slug; first topic's track when omitted), links
+  store the opaque `topic_id`, `track_key` derives from the learning track's `plan_track_key` (kind-first rule
+  unchanged), `review` blocks may mix tracks, archived topics cannot be planned. Stats: `tutor_track` sources
+  (migrated mechanically: one per track that now holds the topics the old area source matched; edit in
+  Settings), snapshots store `overall_progress` + `stat_snapshot_tracks` (active tracks only; old snapshots
+  keep their values). MCP: 31 tools (`list_tracks`, `add_track`, `update_track`, `archive_track`,
+  `restore_track`, `move_topic`, `archive_topic`, `restore_topic`; `track` arguments take a slug or name;
+  `get_stats_history(track=)`). Migration `7d2e4f1a9c03` builds the tracks from the old areas + name
+  prefixes (`tutor/legacy.py`, unit-tested on the live names), strips the prefixes, re-slugs, archives
+  Probability (quant) and Quant finance, and refuses to guess (fallback "<Area> (legacy)" track, or a hard
+  error on a slug clash). Practice mirror now follows `plan_track_key` (only probability / brainteasers /
+  leetcode tracks mirror), so ML/CUDA/agent attempts no longer inflate LeetCode counts. Seeds:
+  `seed/tutor.yaml` lists tracks with topics; `seed/stats.yaml` uses `tutor_track` refs. Review follow-ups:
+  the migration validates everything (slug clashes, orphan plan links) before its first DDL and drops leftover
+  tables first, so a data problem leaves the database at the previous revision and re-runnable
+  (`backend/tests/test_tutor_tracks_migration.py` covers a populated legacy DB and both failure paths);
+  `run_migrations` writes a backup whenever a migration is pending; an old `tutor_area` source's weight is
+  split evenly across the tracks it expands to; track names may not resolve to another track by name or
+  slug; topic routes use `{ref:path}` and the MCP tools URL-encode refs ("Conditional/Bayes"); `restore_topic`
+  inside an archived track is refused naming `restore_track`; the seed skips a topic slug that exists in any
+  track (a moved topic is not re-created; a renamed one would be, so edit the yaml too).
 - 2026-11-22 **Neutral framing for publication.** The repo is published without the author's data or
   job-search framing: `BRIEF.md` §1 describes interest in several fields and a system that beats
   procrastination with active feedback; Tier 1 is "core practice" (`Tier` comment, Tracks/Settings labels,

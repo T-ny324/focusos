@@ -24,10 +24,11 @@ from backend.modules.profile.models import (
     StatAttribute,
     StatAttributeSource,
     StatSnapshot,
+    StatSnapshotTrack,
     StatSnapshotValue,
 )
 from backend.modules.tracks.service import TracksService
-from backend.modules.tutor.service import TutorService
+from backend.modules.tutor.service import TrackNotFoundError, TutorService
 
 PRACTICE_KINDS = {
     "probability": QuestionKind.PROBABILITY,
@@ -45,6 +46,10 @@ class AttributeNotFoundError(LookupError):
 
 class SnapshotNotFoundError(LookupError):
     """Unknown snapshot id (router → 404)."""
+
+
+class TrackHistoryNotFoundError(LookupError):
+    """Unknown learning track with no snapshot history (router → 404)."""
 
 
 class AttributeExistsError(ValueError):
@@ -125,7 +130,7 @@ class ProfileService:
             raise AttributeLimitError(
                 f"at most {schemas.MAX_ACTIVE_ATTRIBUTES} attributes can be active"
             )
-        sources = [_normalise_source(s) for s in data.sources]
+        sources = self._check_sources([_normalise_source(s) for s in data.sources])
         now = now_utc()
         row = StatAttribute(
             key=data.key,
@@ -150,7 +155,7 @@ class ProfileService:
             raise AttributeLimitError(f"at most {MAX_ACTIVE} attributes can be active")
         if row.active and not data.active and self._active_count() - 1 < MIN_ACTIVE:
             raise AttributeLimitError(f"at least {MIN_ACTIVE} attributes must stay active")
-        sources = [_normalise_source(s) for s in data.sources]
+        sources = self._check_sources([_normalise_source(s) for s in data.sources])
         old = [s for s in row.sources if s.kind == StatSourceKind.SELF_RATING]
         new_sources = _build_sources(sources, old)
         row.name = data.name.strip()
@@ -160,6 +165,21 @@ class ProfileService:
         row.sources = new_sources
         self.session.commit()
         return schemas.StatAttributeOut.model_validate(row)
+
+    def _check_sources(self, sources: list[schemas.StatSourceIn]) -> list[schemas.StatSourceIn]:
+        """A `tutor_track` source must name an existing learning track (archived ones are fine:
+        they simply score as no data); the ref is canonicalised to the slug."""
+        tutor = TutorService(self.session)
+        out: list[schemas.StatSourceIn] = []
+        for src in sources:
+            if src.kind == StatSourceKind.TUTOR_TRACK:
+                try:
+                    track = tutor.get_track(src.ref or "")
+                except TrackNotFoundError as exc:
+                    raise ValueError(f"unknown learning track {src.ref!r} (see Settings)") from exc
+                src = src.model_copy(update={"ref": track.slug})
+            out.append(src)
+        return out
 
     def delete_attribute(self, key: str) -> None:
         """Hard delete (snapshots keep the name). Below 3 active → AttributeLimitError."""
@@ -187,13 +207,32 @@ class ProfileService:
         self, trigger: SnapshotTrigger, day_key: DayKey, label: str | None, note: str | None
     ) -> schemas.SnapshotOut:
         axes = self.skill_radar()
+        progress = TutorService(self.session).progress(include_archived=False)
         snap = StatSnapshot(
             taken_at=now_utc(),
             day_key=day_key,
             label=_clean(label),
             note=_clean(note),
             trigger=trigger,
+            overall_progress=progress.overall,
         )
+        snap.tracks = [
+            StatSnapshotTrack(
+                track_id=t.id,
+                track_slug=t.slug,
+                track_name=t.name,
+                status=t.status.value,
+                weight=t.weight,
+                target_level=t.target_level,
+                progress=t.progress,
+                mean_level=t.mean_level,
+                topics=t.topics,
+                topics_seen=t.topics_seen,
+                attempts=t.attempts,
+                sort_order=i,
+            )
+            for i, t in enumerate(progress.tracks)
+        ]
         snap.values = [
             StatSnapshotValue(
                 attribute_key=a.attribute_key,
@@ -259,6 +298,8 @@ class ProfileService:
                     trigger=r.trigger,
                     attribute_count=len(r.values),
                     mean_score=round(sum(scores) / len(scores), 1) if scores else None,
+                    overall_progress=r.overall_progress,
+                    track_count=len(r.tracks),
                 )
             )
         return out
@@ -300,6 +341,40 @@ class ProfileService:
         name = attr.name if attr is not None else pairs[-1][1].attribute_name
         return schemas.StatHistory(
             attribute_key=attribute_key, name=name, points=points, current=current
+        )
+
+    def track_history(self, track_slug: str) -> schemas.TrackHistory:
+        """Every snapshot's figure for one learning track, oldest first, plus its live progress
+        (archived tracks included). Unknown track with no history → 404."""
+        pairs = self.session.execute(
+            select(StatSnapshot, StatSnapshotTrack)
+            .join(StatSnapshotTrack, StatSnapshotTrack.snapshot_id == StatSnapshot.id)
+            .where(StatSnapshotTrack.track_slug == track_slug)
+            .order_by(StatSnapshot.taken_at, StatSnapshot.id)
+        ).all()
+        live = TutorService(self.session).progress(include_archived=True)
+        current = next((t for t in live.tracks if t.slug == track_slug), None)
+        if current is None and not pairs:
+            raise TrackHistoryNotFoundError(f"learning track {track_slug!r} not found")
+        points = [
+            schemas.TrackHistoryPoint(
+                snapshot_id=snap.id,
+                taken_at=snap.taken_at,
+                day_key=snap.day_key,
+                label=snap.label,
+                trigger=snap.trigger,
+                track_name=row.track_name,
+                progress=row.progress,
+                mean_level=row.mean_level,
+                topics=row.topics,
+                topics_seen=row.topics_seen,
+                attempts=row.attempts,
+            )
+            for snap, row in pairs
+        ]
+        name = current.name if current is not None else pairs[-1][1].track_name
+        return schemas.TrackHistory(
+            track_slug=track_slug, name=name, points=points, current=current
         )
 
     # --- M3 ------------------------------------------------------------------------
@@ -363,6 +438,8 @@ def _snapshot_out(snap: StatSnapshot) -> schemas.SnapshotOut:
         note=snap.note,
         trigger=snap.trigger,
         values=[schemas.SnapshotValueOut.model_validate(v) for v in snap.values],
+        overall_progress=snap.overall_progress,
+        tracks=[schemas.SnapshotTrackOut.model_validate(t) for t in snap.tracks],
     )
 
 
@@ -374,13 +451,12 @@ def _clean(text: str | None) -> str | None:
 def _normalise_source(src: schemas.StatSourceIn) -> schemas.StatSourceIn:
     """Validate and canonicalise one source; fields that do not apply to its kind are dropped."""
     ref = _clean(src.ref)
-    if src.kind == StatSourceKind.TUTOR_AREA:
-        match = next((a for a in schemas.TUTOR_AREAS if ref and a.lower() == ref.lower()), None)
-        if match is None:
-            raise ValueError(f"tutor_area ref must be one of {', '.join(schemas.TUTOR_AREAS)}")
+    if src.kind == StatSourceKind.TUTOR_TRACK:
+        if ref is None:
+            raise ValueError("tutor_track needs a learning-track slug in `ref`")
         return src.model_copy(
             update={
-                "ref": match,
+                "ref": ref.lower(),
                 "topic_prefix": _clean(src.topic_prefix),
                 "exclude_prefix": _clean(src.exclude_prefix),
                 "window_days": None,
@@ -486,8 +562,8 @@ class _Radar:
 
     def _source(self, src: StatAttributeSource) -> scoring.SourceResult:
         ref = src.ref or ""
-        if src.kind == StatSourceKind.TUTOR_AREA:
-            return scoring.score_tutor_area(
+        if src.kind == StatSourceKind.TUTOR_TRACK:
+            return scoring.score_tutor_track(
                 self._tutor_topics(), ref, src.topic_prefix, src.exclude_prefix
             )
         if src.kind == StatSourceKind.TRACK_PRACTICE:
@@ -502,13 +578,13 @@ class _Radar:
         if self._topics is None:
             self._topics = [
                 scoring.TopicStat(
-                    area=m.area.value,
+                    track=m.track,
                     topic=m.topic,
                     level=m.level,
                     last_seen=m.last_seen,
                     attempts=m.attempts,
                 )
-                for m in TutorService(self.session).mastery()
+                for m in TutorService(self.session).mastery(include_archived=False)
             ]
         return self._topics
 

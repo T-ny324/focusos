@@ -141,7 +141,7 @@ const blank = (s: string | null): string | null => {
 export function normalizeSource(s: SourceDraft): StatSourceIn {
   const base = { kind: s.kind, weight: s.weight, fallback: s.fallback }
   switch (s.kind) {
-    case 'tutor_area':
+    case 'tutor_track':
       return {
         ...base,
         ref: blank(s.ref),

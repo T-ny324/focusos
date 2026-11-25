@@ -42,7 +42,7 @@ export function CoveragePanel({
             const overdue = overdueLabel(it)
             return (
               <li key={it.attempt_id} className="flex items-center gap-2">
-                <span className="shrink-0 text-muted">{it.area}</span>
+                <span className="shrink-0 text-muted">{it.track}</span>
                 <span className="min-w-0 flex-1 truncate">
                   {it.topic} · {it.item}
                 </span>

@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from backend.core.clock import DayKey, WeekKey
 from backend.core.types import SkipReason, TrackKey
 from backend.modules.profile.enums import SnapshotTrigger, StatSourceKind
+from backend.modules.tutor.schemas import TrackProgressOut, TrackStatus
 
 
 class DailyStat(BaseModel):
@@ -104,28 +105,27 @@ ATTRIBUTE_KEY_PATTERN = r"^[a-z0-9_]{1,40}$"
 MIN_ACTIVE_ATTRIBUTES = 3
 MAX_ACTIVE_ATTRIBUTES = 10
 DEFAULT_PRACTICE_WINDOW_DAYS = 90
-FULL_CONFIDENCE_ATTEMPTS = 40  # tutor_area / track_practice: n attempts for confidence 1.0
+FULL_CONFIDENCE_ATTEMPTS = 40  # tutor_track / track_practice: n attempts for confidence 1.0
 FULL_CONFIDENCE_ITEMS = 5  # track_progress: n curriculum items for confidence 1.0
 SELF_RATING_CONFIDENCE = 0.3
-TUTOR_AREAS = ("Prob", "Stats", "Fin", "Code")
 
 
 class StatSourceIn(BaseModel):
-    """One weighted input to an attribute. `ref` is a tutor area (Prob/Stats/Fin/Code) for
-    `tutor_area`, a track key for `track_practice` / `track_progress`, and unused for `self_rating`.
-    """
+    """One weighted input to an attribute. `ref` is a learning-track slug for `tutor_track`
+    (see `GET /api/tutor/tracks`), a priority-track key for `track_practice` / `track_progress`,
+    and unused for `self_rating`."""
 
     kind: StatSourceKind
-    ref: str | None = Field(default=None, max_length=40)
+    ref: str | None = Field(default=None, max_length=80)
     topic_prefix: str | None = Field(
         default=None,
         max_length=40,
-        description="tutor_area: only topics whose name starts with this",
+        description="tutor_track: only topics whose name starts with this (rarely needed now)",
     )
     exclude_prefix: str | None = Field(
         default=None,
         max_length=40,
-        description="tutor_area: skip topics whose name starts with this",
+        description="tutor_track: skip topics whose name starts with this",
     )
     window_days: int | None = Field(
         default=None, ge=1, le=3650, description="track_practice: accuracy window; None = 90 days"
@@ -229,6 +229,24 @@ class SnapshotValueOut(BaseModel):
     basis: str
 
 
+class SnapshotTrackOut(BaseModel):
+    """One learning track as it stood when the snapshot was taken (active tracks only)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    track_id: int
+    track_slug: str
+    track_name: str
+    status: TrackStatus
+    weight: float
+    target_level: int
+    progress: float | None
+    mean_level: float | None
+    topics: int
+    topics_seen: int
+    attempts: int
+
+
 class SnapshotOut(BaseModel):
     id: int
     taken_at: datetime
@@ -237,6 +255,10 @@ class SnapshotOut(BaseModel):
     note: str | None
     trigger: SnapshotTrigger
     values: list[SnapshotValueOut] = Field(description="attributes' sort order at the time")
+    overall_progress: float | None = Field(
+        default=None, description="overall track progress then; None before tracks existed"
+    )
+    tracks: list[SnapshotTrackOut] = Field(default_factory=list)
 
 
 class SnapshotSummary(BaseModel):
@@ -248,6 +270,8 @@ class SnapshotSummary(BaseModel):
     trigger: SnapshotTrigger
     attribute_count: int
     mean_score: float | None = Field(description="mean over values with data; None if none")
+    overall_progress: float | None = None
+    track_count: int = 0
 
 
 class HistoryPoint(BaseModel):
@@ -267,6 +291,29 @@ class StatHistory(BaseModel):
     points: list[HistoryPoint] = Field(description="oldest first")
     current: SkillRadarAxis | None = Field(
         description="live value; None when the attribute is deleted or inactive"
+    )
+
+
+class TrackHistoryPoint(BaseModel):
+    snapshot_id: int
+    taken_at: datetime
+    day_key: DayKey
+    label: str | None
+    trigger: SnapshotTrigger
+    track_name: str = Field(description="the track's name when the snapshot was taken")
+    progress: float | None
+    mean_level: float | None
+    topics: int
+    topics_seen: int
+    attempts: int
+
+
+class TrackHistory(BaseModel):
+    track_slug: str
+    name: str = Field(description="current name, else the last name recorded in a snapshot")
+    points: list[TrackHistoryPoint] = Field(description="oldest first")
+    current: TrackProgressOut | None = Field(
+        description="live progress (archived tracks included); None when the track is unknown"
     )
 
 

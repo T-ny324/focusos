@@ -109,6 +109,13 @@ def stats_history(session: SessionDep, attribute_key: str) -> schemas.StatHistor
         return ProfileService(session).history(attribute_key)
 
 
+@router.get("/stats/track-history", response_model=schemas.TrackHistory)
+def track_history(session: SessionDep, track: str) -> schemas.TrackHistory:
+    """One learning track's progress across snapshots (oldest first) plus its live value."""
+    with _http_errors():
+        return ProfileService(session).track_history(track.strip().lower())
+
+
 # M3 endpoints: GET /overview?weeks=, /daily?start=&end=, /heatmap, /estimation, /skips,
 #               /avoided, /radar,
 #               /trends, /manual; POST /manual/regenerate; POST /rebuild

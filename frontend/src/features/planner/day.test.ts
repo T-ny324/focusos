@@ -44,7 +44,7 @@ function blk(over: Partial<DayBlockOut> = {}): DayBlockOut {
     actual_minutes: null,
     review_item_ids: [],
     implementation_intention: '',
-    area: null,
+    learning_track: null,
     mode: null,
     notes: null,
     optional: false,

@@ -16,8 +16,14 @@ def _clock(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(tutor_service, "now_utc", lambda: JULY)
 
 
-def mk_topic(client: TestClient, area: str = "Fin", name: str = "Options") -> dict[str, Any]:
-    r = client.post("/api/tutor/topics", json={"area": area, "name": name})
+# The app fixture seeds seed/tutor.yaml: "Quant finance" is a seeded track (plan_track_key
+# brainteasers, so attempts mirror into the practice log) that starts without topics.
+TRACK = "Quant finance"
+TRACK_SLUG = "quant-finance"
+
+
+def mk_topic(client: TestClient, track: str = TRACK, name: str = "Options") -> dict[str, Any]:
+    r = client.post("/api/tutor/topics", json={"track": track, "name": name})
     assert r.status_code == 201, r.text
     return dict(r.json())
 
@@ -31,7 +37,7 @@ def mk_session(client: TestClient, mode: str = "drill_prob") -> dict[str, Any]:
 def attempt_body(sid: int, **extra: Any) -> dict[str, Any]:
     return {
         "session_id": sid,
-        "area": "fin",
+        "track": TRACK_SLUG,
         "topic": "options",
         "item": "Coupons",
         "result": "Correct",
@@ -47,17 +53,24 @@ def test_status(client: TestClient) -> None:
 
 def test_topics_endpoints(client: TestClient) -> None:
     t = mk_topic(client)
-    assert t["slug"] == "options" and t["area"] == "Fin"
+    assert t["slug"] == "options" and t["track"] == TRACK_SLUG
     assert (
-        client.post("/api/tutor/topics", json={"area": "Fin", "name": "OPTIONS"}).status_code == 409
+        client.post("/api/tutor/topics", json={"track": TRACK, "name": "OPTIONS"}).status_code
+        == 409
     )
-    assert client.post("/api/tutor/topics", json={"area": "Nope", "name": "x"}).status_code == 422
+    assert client.post("/api/tutor/topics", json={"track": "Nope", "name": "x"}).status_code == 404
     r = client.patch(f"/api/tutor/topics/{t['id']}", json={"active": False})
     assert r.status_code == 200 and r.json()["active"] is False
-    assert client.get("/api/tutor/topics?area=fin").json() == []
-    assert len(client.get("/api/tutor/topics?area=Fin&include_inactive=true").json()) == 1
-    assert len(client.get("/api/tutor/topics?area=fin&include_inactive=true").json()) == 1
-    assert client.get("/api/tutor/topics?area=zzz").status_code == 422
+    assert t["archived"] is False
+    assert r.json()["archived"] is True and r.json()["archived_at"] is not None
+    assert client.get(f"/api/tutor/topics?track={TRACK_SLUG}").json() == []
+    assert (
+        len(client.get(f"/api/tutor/topics?track={TRACK_SLUG}&include_archived=true").json()) == 1
+    )
+    assert (
+        len(client.get("/api/tutor/topics?track=quant%20FINANCE&include_archived=true").json()) == 1
+    )
+    assert client.get("/api/tutor/topics?track=zzz").status_code == 404
     assert client.patch("/api/tutor/topics/999", json={"active": True}).status_code == 404
 
 
@@ -107,7 +120,7 @@ def test_attempt_errors(client: TestClient) -> None:
         assert v in r.text
     r = post("/api/tutor/attempts", json=attempt_body(sid, error_tags=["BAD"]))
     assert r.status_code == 422 and "PATTERN-MISS" in r.text
-    assert post("/api/tutor/attempts", json=attempt_body(sid, area="x")).status_code == 422
+    assert post("/api/tutor/attempts", json=attempt_body(sid, track="x")).status_code == 404
     assert post("/api/tutor/attempts", json=attempt_body(sid, hint_rung=5)).status_code == 422
     assert post("/api/tutor/attempts", json=attempt_body(sid, target_seconds=0)).status_code == 422
     assert post("/api/tutor/attempts", json=attempt_body(sid, time_seconds=-1)).status_code == 422
@@ -128,19 +141,19 @@ def test_due_mastery_error_tags(client: TestClient) -> None:
     assert client.get("/api/tutor/attempts/due?as_of=2026-13-45").status_code == 422
     assert client.get("/api/tutor/attempts/due?as_of=bad").status_code == 422
 
-    m = [x for x in client.get("/api/tutor/mastery").json() if x["area"] == "Fin"]
+    m = [x for x in client.get("/api/tutor/mastery").json() if x["track"] == TRACK_SLUG]
     assert m[0]["level"] == 1 and m[0]["label"] == "Exposed" and m[0]["next_due"] == "2026-07-01"
     put = client.put(
         "/api/tutor/mastery",
-        json={"area": "fin", "topic": "Options", "level": 3, "notes": "n"},
+        json={"track": TRACK_SLUG, "topic": "Options", "level": 3, "notes": "n"},
     )
     assert put.status_code == 200 and put.json()["label"] == "Independent"
     for body in (
-        {"area": "Fin", "topic": "Options", "level": 5},
-        {"area": "Fin", "topic": "Options", "level": -1},
+        {"track": TRACK, "topic": "Options", "level": 5},
+        {"track": TRACK, "topic": "Options", "level": -1},
     ):
         assert client.put("/api/tutor/mastery", json=body).status_code == 422
-    nf = client.put("/api/tutor/mastery", json={"area": "Fin", "topic": "zzz", "level": 1})
+    nf = client.put("/api/tutor/mastery", json={"track": TRACK, "topic": "zzz", "level": 1})
     assert nf.status_code == 404
 
     et = client.get("/api/tutor/error-tags").json()
@@ -166,7 +179,7 @@ def test_import(client: TestClient) -> None:
         "ended_at": "2026-06-01T10:20:00Z",
         "attempts": [
             {
-                "area": "Fin",
+                "track": TRACK,
                 "topic": "Options",
                 "item": "q",
                 "result": "wrong",

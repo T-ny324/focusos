@@ -6,7 +6,6 @@ export type BlockStatus = 'planned' | 'active' | 'done' | 'partial' | 'skipped' 
 export type PlanStatus = 'draft' | 'active' | 'closed'
 export type PlanSource = 'manual' | 'rule' | 'agent' | 'chat' | 'carryover'
 /** Tutor vocabulary (backend/modules/tutor/enums.py). */
-export type TutorArea = 'Prob' | 'Stats' | 'Fin' | 'Code'
 export type TutorSessionMode =
   'drill_prob' | 'drill_code' | 'drill_mix' | 'learn' | 'mock' | 'review' | 'explain' | 'diagnostic'
 export type SkipReason = 'tired' | 'avoided' | 'unclear' | 'interrupted' | 'other'
@@ -16,7 +15,7 @@ export interface BlockIn {
   id?: number | null
   start_time: string
   end_time: string
-  /** Required for work kinds unless derivable from `area`; null/omitted for break/meal/unavailable/stop. */
+  /** Required for work kinds unless derivable from the learning track; null/omitted for break/meal/unavailable/stop. */
   track_key?: string | null
   action: string
   place?: string | null
@@ -24,7 +23,8 @@ export interface BlockIn {
   preset?: PresetKind | null
   review_item_ids?: number[]
   est_minutes?: number | null
-  area?: TutorArea | null
+  /** Slug or name of a learning track. */
+  learning_track?: string | null
   mode?: TutorSessionMode | null
   notes?: string | null
   optional?: boolean
@@ -54,7 +54,7 @@ export interface BlockOut {
   actual_minutes: number | null
   review_item_ids: number[]
   implementation_intention: string
-  area: TutorArea | null
+  learning_track: string | null
   mode: TutorSessionMode | null
   notes: string | null
   optional: boolean
@@ -174,16 +174,18 @@ export interface GenerateResult {
 // --- day plans (2026-11) -------------------------------------------------------------------
 
 export interface BlockTopicOut {
-  area: TutorArea
+  topic_id: number
+  track: string
   slug: string
   name: string
   level: number
   label: string
+  archived: boolean
 }
 
 export interface BlockItemOut {
   attempt_id: number
-  area: TutorArea
+  track: string
   topic: string
   item: string
   next_due: string
@@ -211,7 +213,7 @@ export interface DayBlockOut extends BlockOut {
 
 export interface DueItemSummary {
   attempt_id: number
-  area: TutorArea
+  track: string
   topic: string
   item: string
   next_due: string
@@ -228,7 +230,7 @@ export interface Coverage {
 export interface Totals {
   planned_minutes: number
   done_minutes: number
-  by_area: Record<string, number>
+  by_track: Record<string, number>
   by_kind: Record<string, number>
 }
 
@@ -274,7 +276,7 @@ export interface BlockUpdate {
   action?: string | null
   optional?: boolean | null
   priority?: number | null
-  area?: TutorArea | null
+  learning_track?: string | null
   mode?: TutorSessionMode | null
   topic_slugs?: string[] | null
   attempt_ids?: number[] | null

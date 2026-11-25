@@ -26,7 +26,8 @@ from backend.modules.planner import schemas
 from backend.modules.planner.service import PlannerService
 from backend.modules.tracks.schemas import TrackCreate
 from backend.modules.tracks.service import TracksService
-from backend.modules.tutor.schemas import AttemptCreate, TutorArea, TutorSessionMode
+from backend.modules.tutor.schemas import AttemptCreate, TutorSessionMode
+from backend.modules.tutor.schemas import TrackCreate as LearningTrackCreate
 from backend.modules.tutor.service import TutorService
 
 MONDAY_10 = datetime(2026, 10, 26, 10, 0, tzinfo=UTC)
@@ -83,8 +84,24 @@ def seeded(db: Session) -> Session:
         TrackCreate(key="leetcode", name="LeetCode", tier=1, default_preset=PresetKind.POMODORO)
     )
     tracks.create_track(
+        TrackCreate(
+            key="brainteasers", name="Brainteasers", tier=1, default_preset=PresetKind.POMODORO
+        )
+    )
+    tracks.create_track(
         TrackCreate(key="fpga", name="FPGA", tier=2, default_preset=PresetKind.DEEPWORK)
     )
+    # the old areas as learning tracks: Probability and Statistics file under the `probability`
+    # plan track, Code under `leetcode`; ML has no plan_track_key (the `ml_pipelines` priority
+    # track does not exist here, tests create it when they need it)
+    learning = TutorService(db)
+    for name, key in (
+        ("Probability", "probability"),
+        ("Statistics", "probability"),
+        ("Code", "leetcode"),
+        ("ML", None),
+    ):
+        learning.add_track(LearningTrackCreate(name=name, plan_track_key=key))
     habits = HabitsService(db)
     habits.create(HabitCreate(name="Up by 08:00"))
     habits.create(HabitCreate(name="Exercise", target_per_week=5))
@@ -119,17 +136,21 @@ def save(svc: PlannerService, *blocks: dict[str, Any], **overrides: Any) -> sche
 
 @pytest.fixture
 def tutor(seeded: Session, clock: FakeClock, monkeypatch: pytest.MonkeyPatch) -> TutorService:
-    """A TutorService on the planner's frozen clock with a few topics."""
+    """A TutorService on the planner's frozen clock with a few topics.
+
+    The learning tracks (Probability, Statistics, Code, ML) come from `seeded`.
+    """
     monkeypatch.setattr("backend.modules.tutor.service.now_utc", clock)
     service = TutorService(seeded)
-    for area, name in (
-        (TutorArea.PROB, "Expectation"),
-        (TutorArea.PROB, "Conditional probability"),
-        (TutorArea.STATS, "Regression"),
-        (TutorArea.CODE, "Hashing"),
-        (TutorArea.CODE, "ML basics"),
+    for track, name in (
+        ("Probability", "Expectation"),
+        ("Probability", "Conditional probability"),
+        ("Statistics", "Regression"),
+        ("Code", "Hashing"),
+        ("Code", "Graphs"),
+        ("ML", "ML basics"),
     ):
-        service.add_topic(area, name)
+        service.add_topic(track, name)
     return service
 
 
@@ -137,7 +158,7 @@ def log_due_item(
     tutor: TutorService,
     item: str,
     *,
-    area: str = "Prob",
+    track: str | None = None,
     topic: str = "Expectation",
     session_id: int | None = None,
 ) -> int:
@@ -150,7 +171,7 @@ def log_due_item(
         AttemptCreate.model_validate(
             {
                 "session_id": sid,
-                "area": area,
+                "track": track,
                 "topic": topic,
                 "item": item,
                 "result": "wrong",
@@ -164,12 +185,12 @@ def log_due_item(
 
 
 def dblock(start: str, end: str, action: str | None = None, **overrides: Any) -> dict[str, Any]:
-    """A day-plan block payload (no default track: it is derived from `area`)."""
+    """A day-plan block payload (no default track: it is derived from `learning_track`)."""
     payload: dict[str, Any] = {
         "start_time": start,
         "end_time": end,
         "action": action or f"work {start}",
-        "area": "Prob",
+        "learning_track": "Probability",
     }
     payload.update(overrides)
     return payload

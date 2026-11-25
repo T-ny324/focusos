@@ -120,7 +120,7 @@ export function PlanEditor({ dayKey, plan, tracks, windowStart, presets }: PlanE
         notes: '',
         optional: false,
         priority: 2,
-        area: null,
+        learning_track: null,
         mode: null,
         status: 'planned',
         skip_reason: null,

@@ -44,9 +44,9 @@ class SourceResult:
 
 @dataclass(frozen=True)
 class TopicStat:
-    """What the radar needs from a tutor mastery row (area as its string value)."""
+    """What the radar needs from a tutor mastery row (`track` = the learning track's slug)."""
 
-    area: str
+    track: str
     topic: str
     level: int
     last_seen: str | None
@@ -76,23 +76,25 @@ def _starts(name: str, prefix: str | None) -> bool:
     return bool(prefix) and name.lower().startswith((prefix or "").lower())
 
 
-def score_tutor_area(
+def score_tutor_track(
     topics: Sequence[TopicStat],
-    area: str,
+    track: str,
     topic_prefix: str | None = None,
     exclude_prefix: str | None = None,
 ) -> SourceResult:
-    """mean(level)/4 over *seen* topics (level > 0 or last_seen set); confidence min(1, n/40)."""
+    """mean(level)/4 over the track's *seen* topics (level > 0 or last_seen set); confidence
+    min(1, n/40). `topics` holds only active topics of active tracks, so an archived track
+    scores as no data."""
     chosen = [
         t
         for t in topics
-        if t.area.lower() == area.lower()
+        if t.track.lower() == track.lower()
         and (not topic_prefix or _starts(t.topic, topic_prefix))
         and not (exclude_prefix and _starts(t.topic, exclude_prefix))
     ]
     seen = [t for t in chosen if t.level > 0 or t.last_seen]
     if not seen:
-        return _no_data(f"{area}: no topics seen yet ({len(chosen)} topics)")
+        return _no_data(f"{track}: no topics seen yet ({len(chosen)} topics)")
     mean_level = sum(t.level for t in seen) / len(seen)
     attempts = sum(t.attempts for t in seen)
     raw_score = mean_level / MAX_LEVEL * 100
@@ -102,7 +104,7 @@ def score_tutor_area(
         n=attempts,
         confidence=round(raw_conf, 2),
         basis=(
-            f"{area}: {len(seen)}/{len(chosen)} topics seen, mean {mean_level:.1f}/{MAX_LEVEL}; "
+            f"{track}: {len(seen)}/{len(chosen)} topics seen, mean {mean_level:.1f}/{MAX_LEVEL}; "
             f"{attempts} attempts"
         ),
         raw_score=raw_score,

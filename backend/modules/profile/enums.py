@@ -6,7 +6,7 @@ from enum import StrEnum
 
 
 class StatSourceKind(StrEnum):
-    TUTOR_AREA = "tutor_area"  # tutor mastery levels (0–4) over an area's topics
+    TUTOR_TRACK = "tutor_track"  # tutor mastery levels (0–4) over a learning track's topics
     TRACK_PRACTICE = "track_practice"  # practice accuracy on a track (via its question kind)
     TRACK_PROGRESS = "track_progress"  # curriculum-item progress on a track
     SELF_RATING = "self_rating"  # a hand-set 0–100 score

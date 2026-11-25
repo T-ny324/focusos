@@ -1,23 +1,18 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Button, Input, Select, useToast, type SelectOption } from '@/components/ui'
+import { useLearningTracks, type TrackOut } from '@/features/tutor'
 import { useTracks, type Track } from '@/features/tracks'
 import { useAttributes, useCreateAttribute, useDeleteAttribute, useUpdateAttribute } from './api'
 import { errorText } from './errors'
 import { KEY_PATTERN, normalizeSource, slugKey, type SourceDraft } from './stats'
-import {
-  TUTOR_AREAS,
-  type StatAttributeOut,
-  type StatSourceKind,
-  type StatSourceOut,
-} from './types'
+import { type StatAttributeOut, type StatSourceKind, type StatSourceOut } from './types'
 
 const KIND_OPTIONS: SelectOption[] = [
-  { value: 'tutor_area', label: 'Tutor area' },
+  { value: 'tutor_track', label: 'Learning track' },
   { value: 'track_practice', label: 'Track practice' },
   { value: 'track_progress', label: 'Track progress' },
   { value: 'self_rating', label: 'Self rating' },
 ]
-const AREA_OPTIONS: SelectOption[] = TUTOR_AREAS.map((a) => ({ value: a, label: a }))
 const CONFIRM_MS = 2000
 
 function toDraft(s: StatSourceOut): SourceDraft {
@@ -34,9 +29,17 @@ function toDraft(s: StatSourceOut): SourceDraft {
   }
 }
 
-function newSource(kind: StatSourceKind, tracks: readonly Track[]): SourceDraft {
+function newSource(
+  kind: StatSourceKind,
+  tracks: readonly Track[],
+  learningTracks: readonly TrackOut[],
+): SourceDraft {
   const ref =
-    kind === 'tutor_area' ? 'Prob' : kind === 'self_rating' ? null : (tracks[0]?.key ?? null)
+    kind === 'tutor_track'
+      ? (learningTracks[0]?.slug ?? null)
+      : kind === 'self_rating'
+        ? null
+        : (tracks[0]?.key ?? null)
   return {
     kind,
     ref,
@@ -97,18 +100,31 @@ function NumInput({
 function SourceRow({
   source,
   tracks,
+  learningTracks,
   onChange,
   onRemove,
 }: {
   source: SourceDraft
   tracks: readonly Track[]
+  learningTracks: readonly TrackOut[]
   onChange: (next: SourceDraft) => void
   onRemove: () => void
 }) {
   const trackOptions: SelectOption[] = tracks.map((t) => ({ value: t.key, label: t.name }))
   // A ref that is no longer a track (deleted) stays selectable so the draft is not silently changed.
-  if (source.ref && source.kind !== 'tutor_area' && !tracks.some((t) => t.key === source.ref)) {
+  if (source.ref && source.kind !== 'tutor_track' && !tracks.some((t) => t.key === source.ref)) {
     trackOptions.push({ value: source.ref, label: `${source.ref} (unknown)` })
+  }
+  const learningOptions: SelectOption[] = learningTracks.map((t) => ({
+    value: t.slug,
+    label: t.status === 'archived' ? `${t.name} (archived)` : t.name,
+  }))
+  if (
+    source.kind === 'tutor_track' &&
+    source.ref &&
+    !learningTracks.some((t) => t.slug === source.ref)
+  ) {
+    learningOptions.push({ value: source.ref, label: `${source.ref} (unknown)` })
   }
   const set = (patch: Partial<SourceDraft>) => onChange({ ...source, ...patch })
   const tracked = source.kind === 'track_practice' || source.kind === 'track_progress'
@@ -122,20 +138,21 @@ function SourceRow({
           onChange={(e) => {
             const kind = e.target.value as StatSourceKind
             onChange({
-              ...newSource(kind, tracks),
+              ...newSource(kind, tracks, learningTracks),
               weight: source.weight,
               fallback: source.fallback,
             })
           }}
         />
       </Lbl>
-      {source.kind === 'tutor_area' ? (
-        <Lbl text="Area">
+      {source.kind === 'tutor_track' ? (
+        <Lbl text="Learning track">
           <Select
-            aria-label="Tutor area"
-            options={AREA_OPTIONS}
-            value={source.ref ?? 'Prob'}
-            onChange={(e) => set({ ref: e.target.value })}
+            aria-label="Learning track"
+            options={learningOptions}
+            placeholder="Learning track…"
+            value={source.ref ?? ''}
+            onChange={(e) => set({ ref: e.target.value || null })}
           />
         </Lbl>
       ) : null}
@@ -152,26 +169,6 @@ function SourceRow({
       ) : null}
       {source.kind === 'self_rating' ? <div className="hidden min-[900px]:block" /> : null}
       <div className="col-span-2 grid grid-cols-2 items-end gap-2 min-[900px]:col-span-1">
-        {source.kind === 'tutor_area' ? (
-          <>
-            <Lbl text="Topic prefix">
-              <Input
-                aria-label="Topic prefix"
-                placeholder="e.g. ML:"
-                value={source.topic_prefix ?? ''}
-                onChange={(e) => set({ topic_prefix: e.target.value })}
-              />
-            </Lbl>
-            <Lbl text="Exclude prefix">
-              <Input
-                aria-label="Exclude prefix"
-                placeholder="e.g. ML:"
-                value={source.exclude_prefix ?? ''}
-                onChange={(e) => set({ exclude_prefix: e.target.value })}
-              />
-            </Lbl>
-          </>
-        ) : null}
         {source.kind === 'track_practice' ? (
           <Lbl text="Window (days)">
             <NumInput
@@ -256,6 +253,8 @@ function AttributeRow({
   onMove: (from: number, to: number) => void
   busy: boolean
 }) {
+  const learning = useLearningTracks(true)
+  const learningTracks = learning.data ?? []
   const [name, setName] = useState(attr.name)
   const [active, setActive] = useState(attr.active)
   const [sources, setSources] = useState<SourceDraft[]>(() => attr.sources.map(toDraft))
@@ -377,6 +376,7 @@ function AttributeRow({
           key={i}
           source={s}
           tracks={tracks}
+          learningTracks={learningTracks}
           onChange={(next) => setSources((cur) => cur.map((c, j) => (j === i ? next : c)))}
           onRemove={() => setSources((cur) => cur.filter((_, j) => j !== i))}
         />
@@ -385,7 +385,9 @@ function AttributeRow({
         <Button
           type="button"
           className="px-2 py-1 text-xs"
-          onClick={() => setSources((cur) => [...cur, newSource('tutor_area', tracks)])}
+          onClick={() =>
+            setSources((cur) => [...cur, newSource('tutor_track', tracks, learningTracks)])
+          }
         >
           + source
         </Button>

@@ -27,7 +27,8 @@ attributes); scores are 0–100 and transparent (every axis carries a `basis` st
 | table | columns |
 |---|---|
 | `stat_attributes` | id, key (unique, `^[a-z0-9_]{1,40}$`), name, sort_order, active, created_at, updated_at |
-| `stat_attribute_sources` | id, attribute_id (FK, cascade), kind (`tutor_area` / `track_practice` / `track_progress` / `self_rating`), ref, topic_prefix, exclude_prefix, window_days, weight, fallback, value, value_day, sort_order |
+| `stat_attribute_sources` | id, attribute_id (FK, cascade), kind (`tutor_track` / `track_practice` / `track_progress` / `self_rating`), ref, topic_prefix, exclude_prefix, window_days, weight, fallback, value, value_day, sort_order |
+| `stat_snapshot_tracks` (2026-11-25) | id, snapshot_id (FK, cascade), track_id (opaque tutor track id), track_slug, track_name, status, weight, target_level, progress, mean_level, topics, topics_seen, attempts, sort_order — the ACTIVE learning tracks as they stood; `stat_snapshots.overall_progress` holds the overall figure (null on older snapshots) |
 | `stat_snapshots` | id, taken_at (UTC), day_key, label, note, trigger (`manual` / `weekly` / `tutor_session`) |
 | `stat_snapshot_values` | id, snapshot_id (FK, cascade), attribute_key, attribute_name, score (NULL = no data), confidence, basis, sort_order |
 
@@ -38,7 +39,7 @@ or deletions. Between 3 and 10 attributes must be active (`AttributeLimitError` 
 Each source yields `(score | None, n, confidence, basis)`:
 | kind | score | n (evidence) | confidence | basis example |
 |---|---|---|---|---|
-| `tutor_area` (`ref` = Prob/Stats/Fin/Code; optional `topic_prefix` / `exclude_prefix` on the topic *name*) | mean(level)/4 × 100 over **seen** topics (level > 0 or `last_seen` set) | attempts on those topics (`MasteryOut.attempts`) | min(1, n/40) | `Prob: 5/7 topics seen, mean 2.4/4; 37 attempts` |
+| `tutor_track` (`ref` = learning-track slug, validated on create/update; optional `topic_prefix` / `exclude_prefix` on the topic *name*) | mean(level)/4 × 100 over the track's **seen** active topics (level > 0 or `last_seen` set); an archived track scores as no data (`TutorService.mastery()` only lists active tracks' active topics) | attempts on those topics (`MasteryOut.attempts`) | min(1, n/40) | `probability-quant: 5/7 topics seen, mean 2.4/4; 37 attempts` |
 | `track_practice` (`ref` = track key; kind map probability→probability, brainteasers→brainteaser, leetcode→leetcode; other tracks have no questions) | solved / attempts × 100 over the last `window_days` day keys **including today** (default 90, i.e. today−89 … today; `hint` is not solved; counted with `PracticeService.outcome_counts`, never capped) | attempts | min(1, n/40) | `probability: 11/32 solved in 90 d (34%)` |
 | `track_progress` (`ref` = track key) | mean `progress_pct` over the track's curriculum items (done = 100) | items | min(1, n/5) | `wifi_scanner: 2/6 items done, mean 38%` |
 | `self_rating` | `value` | 0 | 0.3 fixed | `self-rated 40/100 on 2026-11-15` |
@@ -76,7 +77,9 @@ axes, strengths win ties for the middle).
 | GET | `/stats/snapshots/{id}` | → `SnapshotOut` |
 | GET | `/stats/history?attribute_key=` | → `StatHistory`; each point carries `attribute_name` as stored in that snapshot (404 if the key has neither an attribute nor history) |
 Errors: `LookupError` → 404, `AttributeExistsError` / `AttributeLimitError` → 409, other `ValueError` → 422
-(e.g. `tutor_area` with a `ref` that is not Prob/Stats/Fin/Code, a track source without `ref`).
+(e.g. `tutor_track` with a `ref` that names no learning track, a track source without `ref`).
+Snapshots also freeze the per-track progress (`take_snapshot` → `TutorService.progress(include_archived=False)`) and
+`GET /stats/track-history?track=<slug>` (`track_history`) walks it like `history` walks an attribute.
 
 ### Seed
 `seed/stats.yaml` (`seed_key="stats"`, section `{attributes: [...]}`) is inserted **only when

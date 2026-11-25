@@ -10,7 +10,6 @@ from backend.core.events import bus
 from backend.modules.practice.service import PracticeService
 from backend.modules.tutor import schemas
 from backend.modules.tutor.enums import (
-    TutorArea,
     TutorErrorTag,
     TutorResult,
     TutorSessionMode,
@@ -34,7 +33,7 @@ def attempt(
     sid: int,
     *,
     result: str = "correct",
-    area: str = "Prob",
+    track: str | None = None,
     topic: str = "Expectation",
     item: str = "Coupon collector",
     rung: int = 0,
@@ -45,7 +44,7 @@ def attempt(
     return schemas.AttemptCreate.model_validate(
         {
             "session_id": sid,
-            "area": area,
+            "track": track,
             "topic": topic,
             "item": item,
             "result": result,
@@ -118,8 +117,10 @@ def test_validation_errors(svc: TutorService) -> None:
         attempt(sid, target=0)
     with pytest.raises(ValueError):
         attempt(sid, secs=-1)
-    a = attempt(sid, area="prob", result="Correct", error_tags=["setup", "SETUP", "pattern-miss"])
-    assert a.area == TutorArea.PROB and a.result == TutorResult.CORRECT
+    a = attempt(
+        sid, track="probability", result="Correct", error_tags=["setup", "SETUP", "pattern-miss"]
+    )
+    assert a.track == "probability" and a.result == TutorResult.CORRECT
     assert a.error_tags == [TutorErrorTag.SETUP, TutorErrorTag.PATTERN_MISS]
 
 
@@ -157,20 +158,19 @@ def test_same_item_other_topic_not_superseded(svc: TutorService) -> None:
 
 
 @pytest.mark.parametrize(
-    ("area", "topic", "result", "kind", "outcome"),
+    ("track", "topic", "result", "kind", "outcome"),
     [
-        ("Prob", "Expectation", "correct", "probability", "solved"),
-        ("Stats", "Regression", "correct_too_slow", "probability", "solved"),
-        ("Fin", "Options", "right_idea_flawed", "brainteaser", "hint"),
+        ("Probability", "Expectation", "correct", "probability", "solved"),
+        ("Finance", "Options", "right_idea_flawed", "brainteaser", "hint"),
         ("Code", "Dynamic programming", "wrong", "leetcode", "failed"),
     ],
 )
 def test_practice_mirror(
-    svc: TutorService, db: Session, area: str, topic: str, result: str, kind: str, outcome: str
+    svc: TutorService, db: Session, track: str, topic: str, result: str, kind: str, outcome: str
 ) -> None:
     sid = open_session(svc)
     out = svc.log_attempt(
-        attempt(sid, area=area, topic=topic, result=result, secs=90, notes="insight")
+        attempt(sid, track=track, topic=topic, result=result, secs=90, notes="insight")
     )
     assert out.question_id is not None
     qs = PracticeService(db).list_questions()
@@ -178,10 +178,18 @@ def test_practice_mirror(
     q = qs[0]
     assert q.id == out.question_id
     assert (q.kind.value, q.outcome.value, q.source) == (kind, outcome, "Claude tutor")
-    assert q.topics[0] == area.lower() and len(q.topics) == 2
+    assert q.topics == [track.lower(), svc.resolve_topic(topic).slug]
     assert q.time_minutes == 1.5 and q.insight == "insight"
     assert q.review_item_id is None
     assert PracticeService(db).queue_summary().total_items == 0
+
+
+def test_track_without_plan_key_is_not_mirrored(svc: TutorService, db: Session) -> None:
+    """Only probability / brainteasers / leetcode tracks mirror into the practice log."""
+    sid = open_session(svc)
+    out = svc.log_attempt(attempt(sid, track="Statistics", topic="Regression"))
+    assert out.question_id is None and out.track == "statistics"
+    assert PracticeService(db).list_questions() == []
 
 
 # --- mastery ------------------------------------------------------------------------
@@ -196,20 +204,20 @@ def test_mastery_progress_and_update(svc: TutorService) -> None:
     svc.log_attempt(attempt(sid, item="b"))
     m = {x.topic: x for x in svc.mastery()}["Expectation"]
     assert (m.level, m.label, m.last_seen, m.next_due) == (1, "Exposed", TODAY, TODAY)
-    out = svc.update_mastery(TutorArea.PROB, "expectation", 3, "solid")
+    out = svc.update_mastery("expectation", 3, "solid", track="Probability")
     assert (out.level, out.label, out.notes) == (3, "Independent", "solid")
     svc.log_attempt(attempt(sid, item="c"))
-    after = svc.update_mastery(TutorArea.PROB, "Expectation", 4)
+    after = svc.update_mastery("Expectation", 4)
     assert after.level == 4 and after.notes == "solid"  # level untouched by attempts; notes kept
     with pytest.raises(ValueError):
-        svc.update_mastery(TutorArea.PROB, "Expectation", 5)
+        svc.update_mastery("Expectation", 5)
 
 
 def test_inactive_topics_hidden_from_mastery(svc: TutorService) -> None:
-    t = svc.list_topics(TutorArea.FIN)[0]
-    svc.update_topic(t.id, active=False)
+    t = svc.list_topics("Finance")[0]
+    svc.update_topic(str(t.id), active=False)
     assert "Options" not in {m.topic for m in svc.mastery()}
-    assert svc.resolve_topic(TutorArea.FIN, "options").id == t.id  # exact inactive match ok
+    assert svc.resolve_topic("options", "Finance").id == t.id  # exact inactive match ok
 
 
 # --- topics -------------------------------------------------------------------------
@@ -223,20 +231,25 @@ def test_topics(svc: TutorService) -> None:
         "Options",
         "Dynamic programming",
     ]
-    new = svc.add_topic(TutorArea.PROB, "Bayes' rule / odds")
+    new = svc.add_topic("Probability", "Bayes' rule / odds")
     assert new.slug == "bayes-rule-odds" and new.sort_order == 2
     with pytest.raises(TopicExistsError):
-        svc.add_topic(TutorArea.PROB, "bayes rule odds")
-    svc.update_topic(new.id, name="Bayes", sort_order=-1)
-    assert svc.list_topics(TutorArea.PROB)[0].name == "Bayes"
+        svc.add_topic("probability", "bayes rule odds")
+    svc.update_topic(str(new.id), name="Bayes", sort_order=-1)
+    assert svc.list_topics("Probability")[0].name == "Bayes"
     with pytest.raises(TopicNotFoundError):
-        svc.update_topic(999, active=False)
-    assert svc.resolve_topic(TutorArea.CODE, "dynamic-programming").name == "Dynamic programming"
+        svc.update_topic("999", active=False)
+    assert svc.resolve_topic("dynamic-programming", "Code").name == "Dynamic programming"
 
 
 def test_seed_idempotent(db: Session, freeze: Freeze) -> None:
-    data = {"topics": [{"area": "Prob", "name": "Counting"}, {"area": "code", "name": "Graphs"}]}
-    assert seed(db, data) == 2
+    data = {
+        "tracks": [
+            {"name": "Probability", "topics": ["Counting"]},
+            {"name": "Code", "topics": ["Graphs"]},
+        ]
+    }
+    assert seed(db, data) == 4  # 2 tracks + 2 topics
     assert seed(db, data) == 0
     assert len(TutorService(db).list_topics()) == 2
 
@@ -265,7 +278,7 @@ def test_end_summary_maths(svc: TutorService, freeze: Freeze) -> None:
         attempt(sid, item="3", result="right_idea_flawed", rung=2, secs=None, error_tags=["SETUP"])
     )
     svc.log_attempt(
-        attempt(sid, item="4", area="Code", topic="Dynamic programming", result="correct_too_slow")
+        attempt(sid, item="4", track="Code", topic="Dynamic programming", result="correct_too_slow")
     )
     freeze(NOW + timedelta(minutes=42, seconds=30))
     out = svc.end_session(sid, "gains", "habits", ["next a", "next b"])
@@ -279,9 +292,9 @@ def test_end_summary_maths(svc: TutorService, freeze: Freeze) -> None:
     assert sm.error_tag_counts[TutorErrorTag.SETUP] == 2
     assert sm.error_tag_counts[TutorErrorTag.EDGE] == 1
     assert sm.error_tag_counts[TutorErrorTag.COMMS] == 0 and len(sm.error_tag_counts) == 11
-    assert [(t.area, t.topic, t.attempts) for t in sm.topics] == [
-        (TutorArea.PROB, "Expectation", 3),
-        (TutorArea.CODE, "Dynamic programming", 1),
+    assert [(t.track, t.topic, t.attempts) for t in sm.topics] == [
+        ("probability", "Expectation", 3),
+        ("code", "Dynamic programming", 1),
     ]
     assert sm.duration_minutes == 42.5
     assert out.next_session_plan == ["next a", "next b"] and out.gains == "gains"
@@ -337,9 +350,9 @@ def test_due_ordering_and_overdue(svc: TutorService, freeze: Freeze) -> None:
     assert [d.days_overdue for d in due] == [6, 4, 1]
     assert [d.attempt_id for d in svc.due_items(as_of="2026-11-05")] == [wrong.id]
     d = due[0]
-    assert (d.topic, d.area, d.result, d.interval_days) == (
+    assert (d.topic, d.track, d.result, d.interval_days) == (
         "Expectation",
-        TutorArea.PROB,
+        "probability",
         R.WRONG,
         0,
     )
@@ -373,14 +386,14 @@ def test_import_leaves_open_session_alone(svc: TutorService) -> None:
             "next_session_plan": ["x"],
             "attempts": [
                 {
-                    "area": "prob",
+                    "track": "probability",
                     "topic": "expectation",
                     "item": "q1",
                     "result": "wrong",
                     "target_seconds": 60,
                 },
                 {
-                    "area": "Code",
+                    "track": "Code",
                     "topic": "Dynamic programming",
                     "item": "q2",
                     "result": "correct",
@@ -408,7 +421,7 @@ def test_import_leaves_open_session_alone(svc: TutorService) -> None:
                     "goal": "bad",
                     "attempts": [
                         {
-                            "area": "Fin",
+                            "track": "Finance",
                             "topic": "zzz",
                             "item": "q",
                             "result": "correct",
@@ -480,7 +493,7 @@ def test_mastery_reports_attempt_counts(svc: TutorService) -> None:
     assert by_topic["Expectation"].attempts == 2
     assert by_topic["Conditional probability"].attempts == 1
     assert by_topic["Regression"].attempts == 0
-    assert svc.update_mastery(TutorArea.PROB, "Expectation", 3).attempts == 2
+    assert svc.update_mastery("Expectation", 3).attempts == 2
 
 
 def test_end_session_event_is_dated_by_the_end_time(svc: TutorService, freeze: Freeze) -> None:

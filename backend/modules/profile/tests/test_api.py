@@ -47,7 +47,7 @@ def test_attribute_endpoints(client: TestClient, clock: FakeClock) -> None:
     assert body["key"] == "a" and body["sources"][0]["value_day"] == "2026-11-11"
     assert make(client, "a").status_code == 409
     assert make(client, "Bad Key").status_code == 422
-    bad = make(client, "x", sources=[{"kind": "tutor_area", "ref": "Nope"}])
+    bad = make(client, "x", sources=[{"kind": "tutor_track", "ref": "Nope"}])
     assert bad.status_code == 422
     r = client.post(
         f"{BASE}/attributes",

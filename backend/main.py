@@ -33,7 +33,29 @@ def run_migrations(settings: Settings) -> None:
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "backend" / "migrations"))
     cfg.set_main_option("sqlalchemy.url", settings.db_url)
+    if _migration_pending(cfg, settings):
+        # A schema change is about to run on real data: keep a copy from just before it.
+        saved = backup.backup_now(settings, suffix="-pre-migration")
+        logger.info("pre-migration backup: %s", saved)
     command.upgrade(cfg, "head")
+
+
+def _migration_pending(cfg: Any, settings: Settings) -> bool:
+    """True when the database file exists and is not at the migrations' head."""
+    from alembic.runtime.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+    from sqlalchemy import create_engine
+
+    if not settings.db_path.exists():
+        return False
+    head = ScriptDirectory.from_config(cfg).get_current_head()
+    engine = create_engine(settings.db_url)
+    try:
+        with engine.connect() as conn:
+            current = MigrationContext.configure(conn).get_current_revision()
+    finally:
+        engine.dispose()
+    return current != head
 
 
 def create_app() -> FastAPI:

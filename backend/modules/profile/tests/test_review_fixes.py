@@ -1,5 +1,5 @@
 """Tests added after the 2026-11-15 review: window boundary, rollover, 10 axes, fallback-only,
-case-insensitive area refs, and history names."""
+case-insensitive learning-track refs, and history names."""
 
 from __future__ import annotations
 
@@ -20,8 +20,8 @@ from backend.modules.profile.enums import SnapshotTrigger, StatSourceKind
 from backend.modules.profile.events import register_events
 from backend.modules.profile.service import AttributeLimitError, ProfileService
 from backend.modules.profile.tests.conftest import FakeClock, self_source
-from backend.modules.tutor.enums import TutorArea, TutorSessionMode
-from backend.modules.tutor.schemas import AttemptCreate
+from backend.modules.tutor.enums import TutorSessionMode
+from backend.modules.tutor.schemas import AttemptCreate, TrackCreate
 from backend.modules.tutor.service import TutorService
 
 MakeAttrs = Callable[..., list[schemas.StatAttributeOut]]
@@ -103,17 +103,18 @@ def test_fallback_only_attribute_scores_from_its_fallback(db: Session, clock: Fa
     assert "self-rated 40/100 on " + clock.today() in axis.basis
 
 
-def test_tutor_area_ref_is_case_insensitive_and_stored_canonically(
+def test_tutor_track_ref_is_case_insensitive_and_stored_canonically(
     db: Session, clock: FakeClock
 ) -> None:
     tutor = TutorService(db)
-    tutor.add_topic(TutorArea.PROB, "Bayes")
+    tutor.add_track(TrackCreate(name="Probability"))
+    tutor.add_topic("Probability", "Bayes")
     sid = tutor.start_session(TutorSessionMode.DRILL_PROB, "g").id
     tutor.log_attempt(
         AttemptCreate.model_validate(
             {
                 "session_id": sid,
-                "area": "Prob",
+                "track": "Probability",
                 "topic": "Bayes",
                 "item": "x",
                 "result": "correct",
@@ -122,12 +123,12 @@ def test_tutor_area_ref_is_case_insensitive_and_stored_canonically(
         )
     )
     svc = ProfileService(db)
-    out = svc.create_attribute(_attr("p", _practice(StatSourceKind.TUTOR_AREA, "prob")))
-    assert out.sources[0].ref == "Prob"
+    out = svc.create_attribute(_attr("p", _practice(StatSourceKind.TUTOR_TRACK, "PROBABILITY")))
+    assert out.sources[0].ref == "probability"
     axis = svc.skill_radar()[0]
-    assert axis.score == 25.0 and "Prob: 1/1 topics seen" in axis.basis
-    with pytest.raises(ValueError, match="Prob"):
-        svc.create_attribute(_attr("bad", _practice(StatSourceKind.TUTOR_AREA, "maths")))
+    assert axis.score == 25.0 and "probability: 1/1 topics seen" in axis.basis
+    with pytest.raises(ValueError, match="unknown learning track"):
+        svc.create_attribute(_attr("bad", _practice(StatSourceKind.TUTOR_TRACK, "maths")))
 
 
 def test_history_points_carry_the_name_at_snapshot_time(

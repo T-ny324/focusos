@@ -8,20 +8,56 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.core.clock import now_utc
 from backend.core.db import Base, UTCDateTime, str_enum
-from backend.modules.tutor.enums import TutorArea, TutorResult, TutorSessionMode
+from backend.modules.tutor.enums import (
+    DEFAULT_TARGET_LEVEL,
+    DEFAULT_TRACK_WEIGHT,
+    TrackStatus,
+    TutorResult,
+    TutorSessionMode,
+)
+
+
+class TutorTrack(Base):
+    """A learning track: a named, weighted group of topics. Archiving keeps everything."""
+
+    __tablename__ = "tutor_tracks"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(80))
+    slug: Mapped[str] = mapped_column(String(80), unique=True)
+    description: Mapped[str | None] = mapped_column(Text)
+    colour: Mapped[str | None] = mapped_column(String(16))
+    icon: Mapped[str | None] = mapped_column(String(40))
+    status: Mapped[TrackStatus] = mapped_column(str_enum(TrackStatus), default=TrackStatus.ACTIVE)
+    weight: Mapped[float] = mapped_column(default=DEFAULT_TRACK_WEIGHT)
+    target_level: Mapped[int] = mapped_column(default=DEFAULT_TARGET_LEVEL)
+    sort_order: Mapped[int] = mapped_column(default=0)
+    # Priority track (`tracks.key`, opaque: no cross-module FK) that day plans and the practice
+    # mirror file this track's work under; None = plans need an explicit track_key.
+    plan_track_key: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now_utc)
+    archived_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+    topics: Mapped[list[TutorTopic]] = relationship(
+        back_populates="track", order_by="TutorTopic.sort_order, TutorTopic.id"
+    )
 
 
 class TutorTopic(Base):
     __tablename__ = "tutor_topics"
-    __table_args__ = (UniqueConstraint("area", "slug", name="uq_tutor_topic_area_slug"),)
+    __table_args__ = (UniqueConstraint("track_id", "slug", name="uq_tutor_topic_track_slug"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    area: Mapped[TutorArea] = mapped_column(str_enum(TutorArea))
+    track_id: Mapped[int] = mapped_column(ForeignKey("tutor_tracks.id"), index=True)
     name: Mapped[str] = mapped_column(String(80))
     slug: Mapped[str] = mapped_column(String(80))
     sort_order: Mapped[int] = mapped_column(default=0)
     active: Mapped[bool] = mapped_column(default=True)
+    """False = archived (kept with its mastery and attempts, excluded from progress)."""
+    archived_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=now_utc)
+
+    track: Mapped[TutorTrack] = relationship(back_populates="topics")
 
 
 class TutorSession(Base):
@@ -51,7 +87,6 @@ class TutorAttempt(Base):
         ForeignKey("tutor_sessions.id", ondelete="CASCADE"), index=True
     )
     topic_id: Mapped[int] = mapped_column(ForeignKey("tutor_topics.id"), index=True)
-    area: Mapped[TutorArea] = mapped_column(str_enum(TutorArea))
     item: Mapped[str] = mapped_column(String(300))
     is_variant_of: Mapped[int | None] = mapped_column(
         ForeignKey("tutor_attempts.id", ondelete="SET NULL")

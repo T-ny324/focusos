@@ -13,7 +13,13 @@ TOMORROW = "2026-10-27"
 
 
 def _blk(start: str, end: str, action: str = "work", **extra: Any) -> dict[str, Any]:
-    return {"start_time": start, "end_time": end, "action": action, "area": "Prob", **extra}
+    return {
+        "start_time": start,
+        "end_time": end,
+        "action": action,
+        "learning_track": "probability-quant",
+        **extra,
+    }
 
 
 def _put(client: TestClient, *blocks: dict[str, Any], day: str = DAY, **extra: Any) -> Any:
@@ -65,7 +71,7 @@ def test_put_day_overlap_detail_and_validation(client: TestClient, clock: FakeCl
     assert _put(client, _blk("11:00", "12:00", topic_slugs=["zzz"])).status_code == 422
     assert _put(client, _blk("11:00", "12:00", attempt_ids=[999])).status_code == 422
     assert _put(client, _blk("11:00", "12:00", track_key="nope")).status_code == 404
-    assert _put(client, _blk("11:00", "12:00", area=None)).status_code == 422
+    assert _put(client, _blk("11:00", "12:00", learning_track=None)).status_code == 422
     assert _put(client, _blk("11:00", "12:00"), day="2026-01-01").status_code == 422
 
 
@@ -113,7 +119,7 @@ def test_export_endpoint(client: TestClient, clock: FakeClock) -> None:
     _put(
         client,
         _blk("09:00", "10:00", "study"),
-        _blk("10:00", "10:15", "tea", kind="break", area=None),
+        _blk("10:00", "10:15", "tea", kind="break", learning_track=None),
     )
     events = client.get(f"{BASE}/day/export", params={"day_key": DAY}).json()
     assert [e["title"] for e in events] == ["study"]

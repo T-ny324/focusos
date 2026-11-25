@@ -11,8 +11,12 @@ from backend.core.clock import DayKey
 from backend.core.db import SessionDep
 from backend.core.module import add_status_route
 from backend.modules.tutor import schemas
-from backend.modules.tutor.enums import TutorArea
-from backend.modules.tutor.service import SessionStateError, TopicExistsError, TutorService
+from backend.modules.tutor.service import (
+    SessionStateError,
+    TopicExistsError,
+    TrackExistsError,
+    TutorService,
+)
 
 router = APIRouter()
 add_status_route(
@@ -31,7 +35,7 @@ def _http_errors() -> Iterator[None]:
         yield
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc.args[0])) from exc
-    except (SessionStateError, TopicExistsError) as exc:
+    except (SessionStateError, TopicExistsError, TrackExistsError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -46,32 +50,95 @@ def _check_day(day: DayKey | None) -> DayKey | None:
     return day
 
 
-def _area_param(area: str | None) -> TutorArea | None:
-    if area is None:
-        return None
-    return schemas.TopicCreate(area=area, name="x").area
+# --- tracks ---------------------------------------------------------------------------
+
+
+@router.get("/tracks", response_model=list[schemas.TrackOut])
+def list_tracks(session: SessionDep, include_archived: bool = False) -> list[schemas.TrackOut]:
+    return TutorService(session).list_tracks(include_archived)
+
+
+@router.post("/tracks", response_model=schemas.TrackOut, status_code=201)
+def add_track(body: schemas.TrackCreate, session: SessionDep) -> schemas.TrackOut:
+    with _http_errors():
+        return TutorService(session).add_track(body)
+
+
+@router.get("/tracks/{ref}", response_model=schemas.TrackOut)
+def get_track(ref: str, session: SessionDep) -> schemas.TrackOut:
+    with _http_errors():
+        return TutorService(session).get_track(ref)
+
+
+@router.patch("/tracks/{ref}", response_model=schemas.TrackOut)
+def update_track(ref: str, body: schemas.TrackUpdate, session: SessionDep) -> schemas.TrackOut:
+    with _http_errors():
+        return TutorService(session).update_track(ref, body)
+
+
+@router.post("/tracks/{ref}/archive", response_model=schemas.TrackOut)
+def archive_track(ref: str, session: SessionDep) -> schemas.TrackOut:
+    with _http_errors():
+        return TutorService(session).archive_track(ref)
+
+
+@router.post("/tracks/{ref}/restore", response_model=schemas.TrackOut)
+def restore_track(ref: str, session: SessionDep) -> schemas.TrackOut:
+    with _http_errors():
+        return TutorService(session).restore_track(ref)
+
+
+@router.get("/progress", response_model=schemas.ProgressOut)
+def progress(session: SessionDep, include_archived: bool = False) -> schemas.ProgressOut:
+    return TutorService(session).progress(include_archived)
+
+
+# --- topics ---------------------------------------------------------------------------
 
 
 @router.get("/topics", response_model=list[schemas.TopicOut])
 def list_topics(
-    session: SessionDep, area: str | None = None, include_inactive: bool = False
+    session: SessionDep, track: str | None = None, include_archived: bool = False
 ) -> list[schemas.TopicOut]:
     with _http_errors():
-        return TutorService(session).list_topics(_area_param(area), include_inactive)
+        return TutorService(session).list_topics(track, include_archived)
 
 
 @router.post("/topics", response_model=schemas.TopicOut, status_code=201)
 def add_topic(body: schemas.TopicCreate, session: SessionDep) -> schemas.TopicOut:
     with _http_errors():
-        return TutorService(session).add_topic(body.area, body.name)
+        return TutorService(session).add_topic(body.track, body.name)
 
 
-@router.patch("/topics/{topic_id}", response_model=schemas.TopicOut)
-def update_topic(topic_id: int, body: schemas.TopicUpdate, session: SessionDep) -> schemas.TopicOut:
+# `{ref:path}`: topic names may contain "/" ("Conditional/Bayes", "Stack/queue").
+@router.patch("/topics/{ref:path}", response_model=schemas.TopicOut)
+def update_topic(ref: str, body: schemas.TopicUpdate, session: SessionDep) -> schemas.TopicOut:
+    """`ref` is a topic id, or a name / slug / `track:slug`."""
     with _http_errors():
         return TutorService(session).update_topic(
-            topic_id, name=body.name, active=body.active, sort_order=body.sort_order
+            ref, name=body.name, active=body.active, sort_order=body.sort_order
         )
+
+
+@router.post("/topics/{ref:path}/move", response_model=schemas.TopicOut)
+def move_topic(ref: str, body: schemas.TopicMove, session: SessionDep) -> schemas.TopicOut:
+    with _http_errors():
+        return TutorService(session).move_topic(ref, body.track)
+
+
+@router.post("/topics/{ref:path}/archive", response_model=schemas.TopicOut)
+def archive_topic(ref: str, session: SessionDep) -> schemas.TopicOut:
+    with _http_errors():
+        return TutorService(session).archive_topic(ref)
+
+
+@router.post("/topics/{ref:path}/restore", response_model=schemas.TopicOut)
+def restore_topic(ref: str, session: SessionDep) -> schemas.TopicOut:
+    with _http_errors():
+        return TutorService(session).restore_topic(ref)
+
+
+# --- sessions -------------------------------------------------------------------------
 
 
 @router.post("/sessions", response_model=schemas.SessionOut, status_code=201)
@@ -132,6 +199,9 @@ def delete_session(session_id: int, session: SessionDep) -> None:
         TutorService(session).delete_session(session_id)
 
 
+# --- attempts / mastery / tags / notes / import ---------------------------------------
+
+
 @router.post("/attempts", response_model=schemas.AttemptOut, status_code=201)
 def log_attempt(body: schemas.AttemptCreate, session: SessionDep) -> schemas.AttemptOut:
     with _http_errors():
@@ -139,20 +209,22 @@ def log_attempt(body: schemas.AttemptCreate, session: SessionDep) -> schemas.Att
 
 
 @router.get("/attempts/due", response_model=list[schemas.DueItemOut])
-def due_items(session: SessionDep, as_of: DayKeyQuery = None) -> list[schemas.DueItemOut]:
+def due_items(
+    session: SessionDep, as_of: DayKeyQuery = None, include_archived: bool = False
+) -> list[schemas.DueItemOut]:
     with _http_errors():
-        return TutorService(session).due_items(_check_day(as_of))
+        return TutorService(session).due_items(_check_day(as_of), include_archived)
 
 
 @router.get("/mastery", response_model=list[schemas.MasteryOut])
-def mastery(session: SessionDep) -> list[schemas.MasteryOut]:
-    return TutorService(session).mastery()
+def mastery(session: SessionDep, include_archived: bool = False) -> list[schemas.MasteryOut]:
+    return TutorService(session).mastery(include_archived)
 
 
 @router.put("/mastery", response_model=schemas.MasteryOut)
 def update_mastery(body: schemas.MasteryUpdate, session: SessionDep) -> schemas.MasteryOut:
     with _http_errors():
-        return TutorService(session).update_mastery(body.area, body.topic, body.level, body.notes)
+        return TutorService(session).update_mastery(body.topic, body.level, body.notes, body.track)
 
 
 @router.get("/error-tags", response_model=schemas.ErrorTagCounts)
@@ -160,9 +232,12 @@ def error_tags(
     session: SessionDep,
     since: DayKeyQuery = None,
     last_n_sessions: Annotated[int | None, Query(ge=0)] = None,
+    include_archived: bool = False,
 ) -> schemas.ErrorTagCounts:
     with _http_errors():
-        return TutorService(session).error_tag_counts(_check_day(since), last_n_sessions)
+        return TutorService(session).error_tag_counts(
+            _check_day(since), last_n_sessions, include_archived
+        )
 
 
 @router.get("/habit-notes", response_model=list[schemas.HabitNoteOut])

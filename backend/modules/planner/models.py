@@ -74,7 +74,9 @@ class PlanBlock(Base):
     actual_minutes: Mapped[int | None] = mapped_column()
     review_item_ids: Mapped[list[int]] = mapped_column(JSON, default=list)
     notes: Mapped[str | None] = mapped_column(Text)
-    area: Mapped[str | None] = mapped_column(String(8))
+    # Learning track (tutor track slug, opaque string) the block works on: the one given, else
+    # its first topic's. Picks the priority `track_key` through the track's `plan_track_key`.
+    learning_track: Mapped[str | None] = mapped_column(String(80))
     mode: Mapped[str | None] = mapped_column(String(16))
     optional: Mapped[bool] = mapped_column(default=False, server_default="0")
     priority: Mapped[int] = mapped_column(default=2, server_default="2")
@@ -96,16 +98,17 @@ class PlanBlock(Base):
 
 
 class PlanBlockTopic(Base):
-    """A tutor topic a block covers. Strings, not FKs: nothing crosses module boundaries."""
+    """A tutor topic a block covers: the topic's opaque id (no FK across modules; topics are never
+    deleted, only archived or moved between tracks) plus its slug for display."""
 
     __tablename__ = "plan_block_topics"
-    __table_args__ = (UniqueConstraint("block_id", "area", "topic_slug"),)
+    __table_args__ = (UniqueConstraint("block_id", "topic_id", name="uq_plan_block_topic"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     block_id: Mapped[int] = mapped_column(
         ForeignKey("plan_blocks.id", ondelete="CASCADE"), index=True
     )
-    area: Mapped[str] = mapped_column(String(8))
+    topic_id: Mapped[int] = mapped_column(index=True)
     topic_slug: Mapped[str] = mapped_column(String(80))
 
     block: Mapped[PlanBlock] = relationship(back_populates="topics")

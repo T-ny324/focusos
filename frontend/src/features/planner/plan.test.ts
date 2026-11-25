@@ -43,7 +43,7 @@ function block(over: Partial<BlockOut> = {}): BlockOut {
     actual_minutes: null,
     review_item_ids: [],
     implementation_intention: 'At 09:00 I will Q1-Q5',
-    area: null,
+    learning_track: null,
     mode: null,
     notes: null,
     optional: false,
@@ -208,7 +208,7 @@ describe('validateRows / isDirty', () => {
         notes: 'n',
         optional: true,
         priority: 1,
-        area: 'Fin',
+        learning_track: 'fin',
       }),
     )
     expect(row.track_key).toBe('')
@@ -217,7 +217,7 @@ describe('validateRows / isDirty', () => {
       notes: 'n',
       optional: true,
       priority: 1,
-      area: 'Fin',
+      learning_track: 'fin',
     })
   })
   it('detects edits against the server plan', () => {

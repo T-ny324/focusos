@@ -193,8 +193,8 @@ existing tables; `plans` and `plan_blocks` are the spec's `day_plans` / `plan_bl
   (`core.types.WORK_BLOCK_KINDS`); `break`, `meal`, `unavailable`, `stop` are not.
 - **Statuses**: `planned`, `active` (= "in progress": a focus or tutor session is running on it),
   `done`, `partial`, `skipped`, `moved` (carried over; `moved_to_block_id` points at the copy).
-- `area` (Prob/Stats/Fin/Code) and `mode` (tutor session modes) are the tutor's vocabulary, case-
-  insensitive on input (`tutor.schemas.Area` / `Mode`).
+- `learning_track` (a tutor learning-track slug or name, stored as the slug; omitted, the first
+  linked topic's track) and `mode` (tutor session modes) are the tutor's vocabulary.
 - `optional` (cut first when the day overruns), `priority` 1–3 (1 = must do), `status_note`,
   `actual_start` / `actual_end` (UTC, filled from sessions or when a terminal status is set),
   `external_id` (calendar-sync seam, never written in v1).
@@ -204,12 +204,14 @@ existing tables; `plans` and `plan_blocks` are the spec's `day_plans` / `plan_bl
 ### Tables (additions)
 - `plans`: `summary` String(300) null, `work_window_start` Time null, `hard_stop` Time null,
   `deferred_notes` Text null, `revision` int not null default 0.
-- `plan_blocks`: `track_key` becomes **nullable**; new `notes` Text, `area` String(8), `mode`
+- `plan_blocks`: `track_key` becomes **nullable**; new `notes` Text, `learning_track` String(80)
+  (was `area` String(8) until migration `7d2e4f1a9c03`), `mode`
   String(16), `optional` bool default false, `priority` int default 2, `status_note` String(300),
   `moved_to_block_id` int, `actual_start` / `actual_end` UTCDateTime, `external_id` String(120) — all
   nullable except `optional`/`priority`.
-- `plan_block_topics(id, block_id FK cascade, area String(8), topic_slug String(80))`, unique
-  (block_id, area, topic_slug). Strings, not FKs: no foreign keys cross module boundaries.
+- `plan_block_topics(id, block_id FK cascade, topic_id int, topic_slug String(80))`, unique
+  (block_id, topic_id). The topic id is opaque (no FK crosses module boundaries); topics are never
+  deleted, only archived or moved between tracks, so the link survives both.
 - `plan_block_items(id, block_id FK cascade, attempt_id int)`, unique (block_id, attempt_id).
 - Tutor sessions link back through `tutor_sessions.plan_block_id` (tutor module), read with
   `TutorService.sessions_for_blocks`.
@@ -219,24 +221,28 @@ Work-kind blocks get a `track_key` **kind first** (`_default_track`): `project` 
 catch-all project track from `seed/tracks.yaml`; name `wifi_scanner`, `dsp_projects`, `fpga`, …
 explicitly to file the time on that project); `admin` → **no track** ("Buffer", "Log & wrap" are not
 study time; pass `applications` explicitly for an applications block, as the draft generator does);
-`focus` / `review` / `habit` by `area`: Prob/Stats → `probability`, Fin → `brainteasers`, Code →
-`leetcode`, but Code with a Code topic slug starting `ml-` → `ml_pipelines`; a block without `area`
-takes its first linked topic's area. An explicit `track_key` always wins. A derived track must exist
-and be active, otherwise `ValueError` (422) naming the active track keys ("track_key is required for
-<kind> blocks; active tracks: …"); an admin block without one is simply trackless (it cannot start a
+`focus` / `review` / `habit` through the learning track's `plan_track_key` (`TutorService.get_track`;
+the block's `learning_track`, else its first linked topic's track). An explicit `track_key` always
+wins. A derived track must exist and be active, otherwise `ValueError` (422) naming the active track
+keys ("track_key is required for <kind> blocks (…); active tracks: …"); an admin block without one is
+simply trackless (it cannot start a
 focus session but can be done, skipped or moved; `next_block` skips it). Non-work kinds must have no
 track (a given one is dropped with a warning). Unknown `track_key` → `TrackNotFoundError` (404) as
 before. Migration `3c7d1e5a9b42` re-filed the chat-written project/admin blocks the old area rule had
 put on `leetcode`/`applications`.
 
-### Topic area rule
-Topic slugs are looked up across all areas (`TutorService.resolve_topic_slug` without an area; a
-bare slug that exists in several areas is disambiguated by the block's `area`). Problems are listed
-separately in one `ValueError` (422): a slug that exists nowhere → "unknown topic slug(s): a, b"; a
-slug from another area than the block's → "topic(s) a, b (area Prob) don't match block area Code"
-(one message per foreign area; a block without `area` is measured against its first topic's area).
-**`review` blocks may mix areas** (`MIXED_AREA_KINDS`): an evening recall block legitimately spans
-Prob, Fin and Code; its track follows the block's `area`, else its first topic's area.
+### Topic track rule
+Topic references (slug, name, or `track:slug`) are looked up across all learning tracks
+(`TutorService.resolve_topic_slug` without a track; a bare slug that exists in several tracks is
+disambiguated by the block's `learning_track`). Problems are listed separately in one `ValueError`
+(422): a reference that matches nothing → "unknown topic slug(s): a, b"; an archived topic or track →
+"archived topic(s): t:a; restore_topic (or restore_track) to plan them"; a topic from another track
+than the block's → "topic(s) a, b (track x) don't match block track y" (one message per foreign
+track; a block without `learning_track` is measured against its first topic's track). **`review`
+blocks may mix tracks** (`MIXED_TRACK_KINDS`): an evening recall block legitimately spans several;
+its track_key follows the block's `learning_track`, else its first topic's track. Links are stored as
+`TopicRef(topic_id, track, slug)`; the day view resolves them through `mastery(include_archived=True)`
+so a topic archived after it was planned still shows (flagged `archived`).
 
 ### Endpoints (additions, prefix `/api/planner`)
 | Method | Path | Notes |
@@ -244,7 +250,7 @@ Prob, Fin and Code; its track follows the block's `area`, else its first topic's
 | GET | `/day?day_key=` | `DayPlanView`; defaults to today; **never 404**: `exists=false` with the due items in `coverage.unscheduled` when there is no plan |
 | PUT | `/day` | `DayPlanSet` → `DayPlanView` (200; `warnings` filled). 409 overlap with kept blocks / stale `expected_revision` (see below); 422 validation; 404 unknown track |
 | GET | `/blocks/{id}` | `DayBlockOut` (the block as `/day` lists it); 404 |
-| PATCH | `/blocks/{id}` | `BlockUpdate` → `DayBlockOut`, re-read after the commit through the `/day` serializer so the two can never disagree; 409 overlap or illegal status change; 422 bad times / topic area |
+| PATCH | `/blocks/{id}` | `BlockUpdate` → `DayBlockOut`, re-read after the commit through the `/day` serializer so the two can never disagree; 409 overlap or illegal status change; 422 bad times / topic track |
 | POST | `/blocks/{id}/move` | `BlockMove` → `MoveResult`; 409 block not movable / no free slot; 422 same day or bad times |
 | POST | `/day/carry-over` | `CarryOverRequest` → `CarryOverResult`; 404 no source plan; 422 same day |
 | GET | `/day/export?day_key=` | `list[CalendarEvent]` (the calendar-sync seam; `[]` without a plan) |
@@ -269,19 +275,21 @@ HH:MM–HH:MM title (status)'>"}`. Other 409s keep a plain string detail.
   non-work kind. `expected_revision` set and ≠ the plan's revision → 409 revision_mismatch **before
   anything is written**. Blocks are renumbered by start time; `revision += 1`; `PlanCreated` only
   when the row is new. Touching blocks (`id` given) is not part of this call: ids are ignored.
-- **Links**: `topic_slugs` resolve through `TutorService.resolve_topic_slug(ref, block.area)` (so a
-  bare slug is looked up in the block's area first); `attempt_ids` through `attempts_by_ids` (all
-  must exist). On `save_plan` edits, `None` keeps a block's existing links, a list replaces them.
+- **Links**: `topic_slugs` resolve through `TutorService.resolve_topic_slug(ref)` (the block's
+  `learning_track` only disambiguates); `attempt_ids` through `attempts_by_ids` (all must exist).
+  On `save_plan` edits, `None` keeps a block's existing links, a list replaces them.
 - **day_view (`GET /day`)**: `blocks` in plan order with `topics` (name + mastery level from
-  `TutorService.mastery()`; inactive topics show level 0 "Unseen"), `items` (`due` = `next_due <=
+  `TutorService.mastery(include_archived=True)`; an unknown id shows level 0 "Unseen"), `items`
+  (`due` = `next_due <=
   day_key` and not superseded; `covered` = superseded by an attempt whose `session_id` is one of the
   block's linked tutor sessions), `tutor_sessions`, `outside_window` / `after_hard_stop`.
   `current_block_id` = the block whose [start, end) covers now (local) when `day_key` is today, else
   null (a `moved`/`skipped` block never counts). `window` = the plan's `work_window_start`/`hard_stop`
   when both set, else prefs `plan_window` (`from_plan=false`). **coverage**: due items as of the
-  day (`TutorService.due_items(day_key)`); `scheduled` = those linked to any block of the plan;
+  day (`TutorService.due_items(day_key)`, active tracks and topics only); `scheduled` = those linked
+  to any block of the plan;
   `covered` = linked items re-logged as above; `unscheduled` = due items linked nowhere.
-  **totals**: planned minutes of work-kind blocks not `skipped`/`moved`, by area and by kind;
+  **totals**: planned minutes of work-kind blocks not `skipped`/`moved`, by learning track and kind;
   `done_minutes` = `actual_minutes` of done + partial blocks. No plan → `exists=false`, empty
   blocks/totals, coverage still computed (everything unscheduled).
 - **update_block (`PATCH /blocks/{id}`)**: only sent fields change. Times: same validation as
@@ -292,12 +300,13 @@ HH:MM–HH:MM title (status)'>"}`. Other 409s keep a plain string detail.
   `BlockSkipped`; `done`/`partial` fill `actual_end` if empty (and `actual_start` if empty) and
   publish `BlockCompleted` (`actual_minutes` left as is, 0 → planned minutes is **not** assumed);
   `planned` clears `actual_*`, `status_note`, skip fields. Plan status refreshed, `revision += 1`.
-  `topic_slugs` follow the topic area rule for the block's kind. The response is `DayBlockOut`: the
+  `topic_slugs` follow the topic track rule for the block's kind. The response is `DayBlockOut`: the
   block re-read through `day_view` after the commit (topics with mastery, items, tutor sessions,
   window flags), never the in-memory row — `get_block` does the same.
 - **move_block (`POST /blocks/{id}/move`)**: `planned` and `partial` blocks only (409 otherwise;
   non-work kinds → 409 "breaks and meals are not carried over"). Creates a copy on `to_day_key`
-  (action, kind, track, area, mode, notes, optional, priority, preset, place, topics, items; no
+  (action, kind, track, learning_track, mode, notes, optional, priority, preset, place, topics, items;
+  no
   sessions, `status=planned`), creating that plan with `source=carryover` (and the source plan's
   window) when missing. Time: the given `start`/`end`, else the block's own slot if free, else the
   **first free slot of the same length** inside the target window (plan window, else prefs
@@ -350,6 +359,6 @@ HH:MM–HH:MM title (status)'>"}`. Other 409s keep a plain string detail.
   is `closed`). `completion_stats` ignores non-work kinds; `moved` blocks count as not done (see Rules).
 - A `partial` block that already has `moved_to_block_id` is not moved again (409; skipped silently by
   `carry_over`). Moves/carry-overs that create the target plan publish `PlanCreated`.
-- `topic_slugs` on `BlockOut` are bare slugs (`"hashing"`); the area is on `DayBlockOut.topics`.
+- `topic_slugs` on `BlockOut` are bare slugs (`"hashing"`); the track is on `DayBlockOut.topics`.
 - Columns `plans.revision`, `plan_blocks.optional` / `priority` carry a `server_default` so the migration can
   add them as NOT NULL.

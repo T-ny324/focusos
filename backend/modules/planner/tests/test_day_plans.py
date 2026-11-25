@@ -46,6 +46,8 @@ from backend.modules.sessions.service import SessionsService
 from backend.modules.tracks.schemas import TrackCreate
 from backend.modules.tracks.service import TracksService
 from backend.modules.tutor.schemas import AttemptCreate, TutorSessionMode
+from backend.modules.tutor.schemas import TrackCreate as TutorTrackCreate
+from backend.modules.tutor.schemas import TrackUpdate as TutorTrackUpdate
 from backend.modules.tutor.service import TutorService
 
 TOMORROW = "2026-10-27"
@@ -103,7 +105,14 @@ def test_set_day_stale_expected_revision_conflicts_before_writing(svc: PlannerSe
     ("blocks", "extra", "needle"),
     [
         ([dblock("09:00", "10:00"), dblock("09:30", "10:30")], {}, "overlap"),
-        ([dblock("09:00", "10:00", area=None), dblock("09:30", "10:30", area=None)], {}, "overlap"),
+        (
+            [
+                dblock("09:00", "10:00", learning_track=None),
+                dblock("09:30", "10:30", learning_track=None),
+            ],
+            {},
+            "overlap",
+        ),
         ([dblock("10:00", "10:00")], {}, "end_time"),
         ([dblock("12:00", "09:00")], {}, "end_time"),
         ([dblock("09:00", "10:00", topic_slugs=["nonsense", "nope"])], {}, "nonsense, nope"),
@@ -178,19 +187,26 @@ def test_set_day_warnings(svc: PlannerService, tutor: TutorService) -> None:
     assert svc.day_view(DAY).warnings == []
 
 
-def test_set_day_links_topics_and_items_and_resolves_area(
+def test_set_day_links_topics_and_items_and_resolves_track(
     svc: PlannerService, tutor: TutorService
 ) -> None:
-    attempt = log_due_item(tutor, "two sum", area="Code", topic="Hashing")
+    attempt = log_due_item(tutor, "two sum", track="Code", topic="Hashing")
     view = set_day(
         svc,
-        dblock("09:00", "10:00", area="Code", topic_slugs=["hashing"], attempt_ids=[attempt]),
-        dblock("10:00", "11:00", area="Stats", topic_slugs=["Stats:regression", "regression"]),
+        dblock(
+            "09:00", "10:00", learning_track="Code", topic_slugs=["hashing"], attempt_ids=[attempt]
+        ),
+        dblock(
+            "10:00",
+            "11:00",
+            learning_track="Statistics",
+            topic_slugs=["Statistics:regression", "regression"],
+        ),
     )
     first, second = view.blocks
     assert first.track_key == "leetcode" and first.topic_slugs == ["hashing"]
-    assert [(t.area.value, t.slug, t.name, t.level, t.label) for t in first.topics] == [
-        ("Code", "hashing", "Hashing", 1, "Exposed")
+    assert [(t.track, t.slug, t.name, t.level, t.label) for t in first.topics] == [
+        ("code", "hashing", "Hashing", 1, "Exposed")
     ]
     assert [(i.attempt_id, i.due, i.covered) for i in first.items] == [(attempt, True, False)]
     assert second.track_key == "probability" and second.topic_slugs == ["regression"]
@@ -203,30 +219,36 @@ def test_track_rule(svc: PlannerService, seeded: Session, tutor: TutorService) -
     TracksService(seeded).create_track(TrackCreate(key="applications", name="Applications", tier=2))
     view = set_day(
         svc,
-        dblock("09:00", "09:30", "prob", area="Prob"),
-        dblock("09:30", "10:00", "code", area="Code"),
-        dblock("10:00", "10:30", "admin", area=None, kind="admin"),
-        dblock("10:30", "11:00", "break", area=None, kind="break"),
-        dblock("11:00", "11:30", "ml before track", area="Code", topic_slugs=["ml-basics"]),
+        dblock("09:00", "09:30", "prob", learning_track="Probability"),
+        dblock("09:30", "10:00", "code", learning_track="Code"),
+        dblock("10:00", "10:30", "admin", learning_track=None, kind="admin"),
+        dblock("10:30", "11:00", "break", learning_track=None, kind="break"),
     )
     assert [b.track_key for b in view.blocks] == [
-        "probability", "leetcode", None, None, "leetcode",  # admin: no track unless given
+        "probability", "leetcode", None, None,  # admin: no track unless given
     ]  # fmt: skip
 
+    # the ML learning track has no plan_track_key yet, so its topics cannot derive a track
+    ml_block = dblock("11:00", "11:30", "ml", learning_track=None, topic_slugs=["ML:ml-basics"])
+    with pytest.raises(ValueError, match="track_key is required for focus blocks"):
+        set_day(svc, ml_block)
+
     TracksService(seeded).create_track(TrackCreate(key="ml_pipelines", name="ML", tier=2))
-    again = set_day(
-        svc, dblock("11:00", "11:30", "ml", area="Code", topic_slugs=["Code:ml-basics"])
-    )
+    tutor.update_track("ML", TutorTrackUpdate(plan_track_key="ml_pipelines"))
+    again = set_day(svc, ml_block)
     assert again.blocks[-1].track_key == "ml_pipelines"
+    assert again.blocks[-1].learning_track == "ml"
 
 
-def test_work_block_without_derivable_track_is_rejected(svc: PlannerService) -> None:
-    with pytest.raises(
-        ValueError, match=r"track_key is required for focus blocks; active tracks: "
-    ):
-        set_day(svc, dblock("09:00", "10:00", area=None))
+def test_work_block_without_derivable_track_is_rejected(
+    svc: PlannerService, tutor: TutorService
+) -> None:
+    with pytest.raises(ValueError, match=r"track_key is required for focus blocks \(.*\); active"):
+        set_day(svc, dblock("09:00", "10:00", learning_track=None))
+    # a learning track without a plan_track_key derives nothing
+    tutor.add_track(TutorTrackCreate(name="Finance"))
     with pytest.raises(ValueError, match="track_key is required"):
-        set_day(svc, dblock("09:00", "10:00", area="Fin"))  # no brainteasers track in fixtures
+        set_day(svc, dblock("09:00", "10:00", learning_track="Finance"))
 
 
 def test_save_plan_accepts_trackless_break_and_requires_track_for_work(svc: PlannerService) -> None:
@@ -257,7 +279,7 @@ def test_save_plan_keeps_notes_links_and_unsent_fields(
                       "track_key": "probability", "action": "renamed"})  # fmt: skip
     edited = plan.blocks[0]
     assert (edited.notes, edited.optional, edited.priority) == ("do `x`", True, 1)
-    assert (edited.area, edited.mode) == ("Prob", "learn")
+    assert (edited.learning_track, edited.mode) == ("probability", "learn")
     assert edited.topic_slugs == ["expectation"] and edited.action == "renamed"
     assert plan.revision == (revision or 0) + 1
 
@@ -283,7 +305,7 @@ def test_save_plan_unknown_topic_and_attempt_are_value_errors(
 def test_next_block_skips_planned_break_and_start_trackless_is_409(svc: PlannerService) -> None:
     view = set_day(
         svc,
-        dblock("09:00", "09:15", "tea", area=None, kind="break"),
+        dblock("09:00", "09:15", "tea", learning_track=None, kind="break"),
         dblock("09:15", "10:00", "real work"),
     )
     nxt = svc.next_block(DAY)
@@ -291,7 +313,7 @@ def test_next_block_skips_planned_break_and_start_trackless_is_409(svc: PlannerS
     with pytest.raises(BlockStateError, match="without a track"):
         svc.start_block(view.blocks[0].id)
     only_break = set_day(
-        svc, dblock("09:00", "09:15", "tea", area=None, kind="break"), day=TOMORROW
+        svc, dblock("09:00", "09:15", "tea", learning_track=None, kind="break"), day=TOMORROW
     )
     assert svc.next_block(TOMORROW).block is None
     with pytest.raises(BlockStateError):
@@ -303,7 +325,7 @@ def test_next_block_skips_planned_break_and_start_trackless_is_409(svc: PlannerS
 
 def test_day_view_without_plan_lists_due_items(svc: PlannerService, tutor: TutorService) -> None:
     a = log_due_item(tutor, "item a")
-    b = log_due_item(tutor, "item b", area="Code", topic="Hashing")
+    b = log_due_item(tutor, "item b", track="Code", topic="Hashing")
     view = svc.day_view(None)
     assert not view.exists and view.is_today and view.day_key == DAY
     assert view.plan_id is None and view.blocks == [] and view.revision is None
@@ -352,7 +374,7 @@ def schemas_attempt(session_id: int, item: str, *, result: str) -> AttemptCreate
     return AttemptCreate.model_validate(
         {
             "session_id": session_id,
-            "area": "Prob",
+            "learning_track": "Probability",
             "topic": "Expectation",
             "item": item,
             "result": result,
@@ -384,11 +406,11 @@ def test_skipped_block_is_never_current(svc: PlannerService, seeded: Session) ->
 def test_day_view_totals(svc: PlannerService, seeded: Session) -> None:
     view = set_day(
         svc,
-        dblock("09:00", "10:00", "p", area="Prob"),
-        dblock("10:00", "10:30", "c", area="Code", kind="project", track_key="fpga"),
-        dblock("10:30", "11:00", "skip me", area="Prob"),
-        dblock("11:00", "11:30", "gone", area="Prob"),
-        dblock("12:00", "12:30", "lunch", area=None, kind="meal"),
+        dblock("09:00", "10:00", "p", learning_track="Probability"),
+        dblock("10:00", "10:30", "c", learning_track="Code", kind="project", track_key="fpga"),
+        dblock("10:30", "11:00", "skip me", learning_track="Probability"),
+        dblock("11:00", "11:30", "gone", learning_track="Probability"),
+        dblock("12:00", "12:30", "lunch", learning_track=None, kind="meal"),
     )
     p, _, skipped, gone, _ = _ids(view)
     _force(seeded, p, BlockStatus.DONE, actual_minutes=50)
@@ -396,7 +418,7 @@ def test_day_view_totals(svc: PlannerService, seeded: Session) -> None:
     _force(seeded, gone, BlockStatus.MOVED)
     totals = svc.day_view(DAY).totals
     assert totals.planned_minutes == 90
-    assert totals.by_area == {"Prob": 60, "Code": 30}
+    assert totals.by_track == {"probability": 60, "code": 30}
     assert totals.by_kind == {"focus": 60, "project": 30}
     assert totals.done_minutes == 50
 
@@ -501,10 +523,10 @@ def test_update_block_fields_times_and_overlap(svc: PlannerService, tutor: Tutor
     out = svc.update_block(
         a,
         _patch(notes="detail", optional=True, priority=3, action="A!", mode="learn",
-               topic_slugs=["hashing"], area="Code"),
+               topic_slugs=["hashing"], learning_track="Code"),
     )  # fmt: skip
     assert (out.notes, out.optional, out.priority, out.action) == ("detail", True, 3, "A!")
-    assert (out.mode, out.area, out.topic_slugs) == ("learn", "Code", ["hashing"])
+    assert (out.mode, out.learning_track, out.topic_slugs) == ("learn", "code", ["hashing"])
     untouched = svc.update_block(a, _patch(priority=2))
     assert untouched.notes == "detail" and untouched.topic_slugs == ["hashing"]
     cleared = svc.update_block(a, _patch(notes=None, topic_slugs=[]))
@@ -573,7 +595,9 @@ def test_move_partial_stays_partial_with_link(svc: PlannerService, seeded: Sessi
 
 def test_move_errors_and_explicit_times(svc: PlannerService) -> None:
     view = set_day(
-        svc, dblock("09:00", "10:00", "w"), dblock("10:00", "10:15", "tea", area=None, kind="break")
+        svc,
+        dblock("09:00", "10:00", "w"),
+        dblock("10:00", "10:15", "tea", learning_track=None, kind="break"),
     )
     work, tea = view.blocks[0].id, view.blocks[1].id
     with pytest.raises(BlockStateError, match="breaks and meals"):
@@ -608,8 +632,8 @@ def test_carry_over_places_in_first_free_slot_and_reports_unmoved(
         dblock("09:00", "10:00", "planned"),
         dblock("10:00", "11:00", "partial"),
         dblock("11:00", "11:30", "done"),
-        dblock("11:30", "11:45", "tea", area=None, kind="break"),
-        dblock("12:00", "12:30", "lunch", area=None, kind="meal"),
+        dblock("11:30", "11:45", "tea", learning_track=None, kind="break"),
+        dblock("12:00", "12:30", "lunch", learning_track=None, kind="meal"),
         dblock("13:00", "14:00", "too long for the gap"),
         day=yesterday,
     )
@@ -832,7 +856,7 @@ def test_coverage_keeps_covered_items_in_the_totals(
         AttemptCreate.model_validate(
             {
                 "session_id": sid,
-                "area": "Prob",
+                "learning_track": "Probability",
                 "topic": "Expectation",
                 "item": "A",
                 "result": "correct",
@@ -903,7 +927,7 @@ def test_export_day(svc: PlannerService) -> None:
     view = set_day(
         svc,
         dblock("09:00", "10:30", "study", notes="the details"),
-        dblock("10:30", "10:45", "tea", area=None, kind="break"),
+        dblock("10:30", "10:45", "tea", learning_track=None, kind="break"),
         dblock("00:30", "01:00", "after midnight"),
     )
     events = svc.export_day(DAY)
@@ -918,7 +942,7 @@ def test_export_day(svc: PlannerService) -> None:
     assert first.external_id is None
 
 
-# --- 2026-11-17 fixes: fresh block responses, topic areas, kind-first tracks -----------------
+# --- 2026-11-17 fixes: fresh block responses, topic tracks, kind-first tracks -----------------
 
 
 def test_update_block_response_equals_the_day_view_block(
@@ -926,16 +950,18 @@ def test_update_block_response_equals_the_day_view_block(
 ) -> None:
     """update_block used to return the in-memory row (no topics/items); now it is the same
     serialised block get_day_plan shows."""
-    attempt = log_due_item(tutor, "two sum", area="Code", topic="Hashing")
-    view = set_day(svc, dblock("09:00", "10:00", "ml", area="Code"), work_window_start="09:30")
+    attempt = log_due_item(tutor, "two sum", track="Code", topic="Hashing")
+    view = set_day(
+        svc, dblock("09:00", "10:00", "ml", learning_track="Code"), work_window_start="09:30"
+    )
     block_id = view.blocks[0].id
     out = svc.update_block(
-        block_id, _patch(topic_slugs=["hashing", "ml-basics"], attempt_ids=[attempt])
+        block_id, _patch(topic_slugs=["hashing", "graphs"], attempt_ids=[attempt])
     )
     assert isinstance(out, schemas.DayBlockOut)
     assert [(t.slug, t.label) for t in out.topics] == [
         ("hashing", "Exposed"),
-        ("ml-basics", "Unseen"),
+        ("graphs", "Unseen"),
     ]
     assert [(i.attempt_id, i.due) for i in out.items] == [(attempt, True)]
     assert out.outside_window is True
@@ -943,50 +969,61 @@ def test_update_block_response_equals_the_day_view_block(
     assert svc.get_block(block_id) == out
 
 
-def test_topic_area_errors_are_reported_separately(
+def test_topic_track_errors_are_reported_separately(
     svc: PlannerService, tutor: TutorService
 ) -> None:
     with pytest.raises(ValueError, match=r"^unknown topic slug\(s\): zzz$"):
-        set_day(svc, dblock("09:00", "10:00", area="Code", topic_slugs=["zzz"]))
+        set_day(svc, dblock("09:00", "10:00", learning_track="Code", topic_slugs=["zzz"]))
     with pytest.raises(
         ValueError,
-        match=r"^topic\(s\) expectation, conditional-probability \(area Prob\) don't match "
-        r"block area Code$",
+        match=r"^topic\(s\) expectation, conditional-probability \(track probability\) don't match "
+        r"block track code$",
     ):
-        set_day(svc, dblock("09:00", "10:00", area="Code",
+        set_day(svc, dblock("09:00", "10:00", learning_track="Code",
                             topic_slugs=["expectation", "conditional-probability"]))  # fmt: skip
     with pytest.raises(ValueError) as err:  # both problems in one call are both listed
-        set_day(svc, dblock("09:00", "10:00", area="Code", topic_slugs=["zzz", "regression"]))
+        set_day(
+            svc, dblock("09:00", "10:00", learning_track="Code", topic_slugs=["zzz", "regression"])
+        )
     assert "unknown topic slug(s): zzz" in str(err.value)
-    assert "topic(s) regression (area Stats) don't match block area Code" in str(err.value)
-    # a block without an area is measured against its first topic's area
-    with pytest.raises(ValueError, match=r"\(area Code\) don't match block area Prob \(taken from"):
-        set_day(svc, dblock("09:00", "10:00", area=None, topic_slugs=["expectation", "hashing"]))
-    # update_block applies the same rule, with the block's stored area
-    view = set_day(svc, dblock("09:00", "10:00", area="Code"))
-    with pytest.raises(ValueError, match=r"^topic\(s\) expectation \(area Prob\) don't match"):
+    assert "topic(s) regression (track statistics) don't match block track code" in str(err.value)
+    # a block without a learning track is measured against its first topic's track
+    with pytest.raises(
+        ValueError, match=r"\(track code\) don't match block track probability \(taken from"
+    ):
+        set_day(
+            svc,
+            dblock("09:00", "10:00", learning_track=None, topic_slugs=["expectation", "hashing"]),
+        )
+    # update_block applies the same rule, with the block's stored track
+    view = set_day(svc, dblock("09:00", "10:00", learning_track="Code"))
+    with pytest.raises(
+        ValueError, match=r"^topic\(s\) expectation \(track probability\) don't match"
+    ):
         svc.update_block(view.blocks[0].id, _patch(topic_slugs=["expectation"]))
     assert svc.update_block(view.blocks[0].id, _patch(topic_slugs=["hashing"])).topic_slugs == [
         "hashing"
     ]
 
 
-def test_review_blocks_may_mix_areas(svc: PlannerService, tutor: TutorService) -> None:
+def test_review_blocks_may_mix_tracks(svc: PlannerService, tutor: TutorService) -> None:
     view = set_day(
         svc,
-        dblock("09:00", "09:30", "evening recall", kind="review", area="Code",
+        dblock("09:00", "09:30", "evening recall", kind="review", learning_track="Code",
                topic_slugs=["expectation", "hashing"]),
-        dblock("09:30", "10:00", "recall without area", kind="review", area=None,
+        dblock("09:30", "10:00", "recall without area", kind="review", learning_track=None,
                topic_slugs=["expectation", "hashing"]),
-        dblock("10:00", "10:30", "explicit track", kind="review", area="Code",
+        dblock("10:00", "10:30", "explicit track", kind="review", learning_track="Code",
                topic_slugs=["expectation"], track_key="fpga"),
     )  # fmt: skip
     mixed, no_area, explicit = view.blocks
-    assert [t.area.value for t in mixed.topics] == ["Prob", "Code"]
-    assert mixed.track_key == "leetcode"  # the block's area decides
-    assert no_area.track_key == "probability" and no_area.area is None  # first topic's area
+    assert [t.track for t in mixed.topics] == ["probability", "code"]
+    assert mixed.track_key == "leetcode"  # the block's learning track decides
+    assert (
+        no_area.track_key == "probability" and no_area.learning_track == "probability"
+    )  # first topic's track
     assert explicit.track_key == "fpga"
-    # editing a review block's links keeps mixing allowed; its track still follows its area
+    # editing a review block's links keeps mixing allowed; its track still follows its track
     out = svc.update_block(mixed.id, _patch(topic_slugs=["conditional-probability", "hashing"]))
     assert sorted(t.slug for t in out.topics) == ["conditional-probability", "hashing"]
     assert out.track_key == "leetcode"
@@ -1001,18 +1038,18 @@ def test_track_rule_is_kind_first(
     tracks.create_track(TrackCreate(key="applications", name="Applications", tier=1))
     view = set_day(
         svc,
-        dblock("09:00", "09:30", "study", area="Code"),
-        dblock("09:30", "10:00", "review", kind="review", area="Prob"),
-        dblock("10:00", "10:30", "habit", kind="habit", area="Prob"),
-        dblock("10:30", "11:00", "WiFi DSP project", kind="project", area="Code"),
-        dblock("11:00", "11:30", "named project", kind="project", area="Code",
+        dblock("09:00", "09:30", "study", learning_track="Code"),
+        dblock("09:30", "10:00", "review", kind="review", learning_track="Probability"),
+        dblock("10:00", "10:30", "habit", kind="habit", learning_track="Probability"),
+        dblock("10:30", "11:00", "WiFi DSP project", kind="project", learning_track="Code"),
+        dblock("11:00", "11:30", "named project", kind="project", learning_track="Code",
                track_key="wifi_scanner"),
-        dblock("11:30", "12:00", "Buffer", kind="admin", area="Code"),
+        dblock("11:30", "12:00", "Buffer", kind="admin", learning_track="Code"),
         dblock("12:00", "12:30", "Send applications", kind="admin", track_key="applications"),
-        dblock("12:30", "13:00", "lunch", kind="meal", area=None),
-        dblock("13:00", "13:15", "tea", kind="break", area=None),
-        dblock("13:15", "13:30", "out", kind="unavailable", area=None),
-        dblock("13:30", "13:35", "HARD STOP", kind="stop", area=None),
+        dblock("12:30", "13:00", "lunch", kind="meal", learning_track=None),
+        dblock("13:00", "13:15", "tea", kind="break", learning_track=None),
+        dblock("13:15", "13:30", "out", kind="unavailable", learning_track=None),
+        dblock("13:30", "13:35", "HARD STOP", kind="stop", learning_track=None),
     )  # fmt: skip
     assert [(b.kind.value, b.track_key) for b in view.blocks] == [
         ("focus", "leetcode"), ("review", "probability"), ("habit", "probability"),
@@ -1038,14 +1075,16 @@ def test_track_rule_is_kind_first(
 
 def test_project_without_a_projects_track_is_rejected(svc: PlannerService) -> None:
     with pytest.raises(ValueError, match="track_key is required for project blocks"):
-        set_day(svc, dblock("09:00", "10:00", kind="project", area="Code"))
+        set_day(svc, dblock("09:00", "10:00", kind="project", learning_track="Code"))
 
 
 def test_project_time_is_not_filed_under_leetcode(
     svc: PlannerService, seeded: Session, clock: FakeClock
 ) -> None:
     TracksService(seeded).create_track(TrackCreate(key="projects", name="Projects", tier=2))
-    view = set_day(svc, dblock("10:00", "11:00", "WiFi DSP project", kind="project", area="Code"))
+    view = set_day(
+        svc, dblock("10:00", "11:00", "WiFi DSP project", kind="project", learning_track="Code")
+    )
     started = svc.start_block(view.blocks[0].id)
     assert started.track_key == "projects"
     clock.advance(minutes=30)

@@ -31,7 +31,7 @@ It describes the app the tutor logs into, the data it can read back, and the MCP
 | kind | enum | `probability` \| `brainteaser` \| `leetcode` |
 | source | str(120) | e.g. "TradingInterview", "LeetCode", **"Claude tutor"** for mirrored attempts |
 | title | str(200) | problem name |
-| topics | JSON list[str] | kebab-case tags; mirrored attempts carry `[<area lower>, <topic slug>]` |
+| topics | JSON list[str] | kebab-case tags; mirrored attempts carry `[<track slug>, <topic slug>]` (only attempts on tracks whose `plan_track_key` is probability / brainteasers / leetcode are mirrored) |
 | difficulty | int 1–5 | |
 | outcome | enum | `solved` \| `failed` \| `hint` |
 | time_minutes | float | |
@@ -45,15 +45,27 @@ It describes the app the tutor logs into, the data it can read back, and the MCP
 `review_items` (practice SM-2 queue: id, question_id, ease, interval_days, due_day, reps, lapses,
 last_result, last_reviewed_day, created_at, updated_at) and `review_log` (one row per review).
 
-`tutor_topics` — editable topic list
+`tutor_tracks` — learning tracks (2026-11-25; they replaced the fixed Prob/Stats/Fin/Code areas)
 
 | column | notes |
 |---|---|
 | id | |
-| area | `Prob` \| `Stats` \| `Fin` \| `Code` |
+| name, slug | slug derived from the name, unique, never changes (use it as `track` in the tools) |
+| status | `active` \| `archived` (archiving keeps every topic, attempt, level and snapshot) |
+| weight | share of the overall progress (default 1.0) |
+| target_level | the mastery level that counts as 100 % for a topic (default 4) |
+| plan_track_key | FocusOS priority track (`tracks.key`) day plans and the practice mirror file this work under, nullable |
+| description, colour, icon, sort_order, created_at, archived_at | |
+
+`tutor_topics` — editable topic list, one track each
+
+| column | notes |
+|---|---|
+| id | |
+| track_id | fk → `tutor_tracks` |
 | name | display name, e.g. "Conditional/Bayes" |
-| slug | derived, unique per area |
-| sort_order, active, created_at | |
+| slug | derived, unique per track |
+| sort_order, active (false = archived), archived_at, created_at | |
 
 `tutor_sessions`
 
@@ -75,7 +87,7 @@ last_result, last_reviewed_day, created_at, updated_at) and `review_log` (one ro
 |---|---|
 | id | the `attempt_id` the tools return |
 | session_id | fk |
-| topic_id, area | fk + denormalised area |
+| topic_id | fk (the track comes through the topic) |
 | item | short problem description (≤ 300 chars) |
 | is_variant_of | attempt_id of the original problem, nullable |
 | result | `correct` \| `right_idea_flawed` \| `wrong` \| `correct_too_slow` |
@@ -99,20 +111,26 @@ Tutor module (`/api/tutor`):
 
 | method | path | body → response |
 |---|---|---|
-| GET | `/topics?area=&include_inactive=` | → `[{id, area, name, slug, sort_order, active}]` |
-| POST | `/topics` | `{area, name}` → topic (201; 409 duplicate) |
-| PATCH | `/topics/{id}` | `{name?, active?, sort_order?}` |
+| GET | `/tracks?include_archived=` | → `[{id, name, slug, status, weight, target_level, plan_track_key, sort_order, topics_active, topics_archived, …}]` |
+| POST | `/tracks` | `{name, description?, weight?, target_level?, plan_track_key?}` → track (201; 409 duplicate; 422 unknown plan_track_key) |
+| PATCH | `/tracks/{ref}` | only the fields sent; `ref` = slug or name |
+| POST | `/tracks/{ref}/archive` · `/restore` | |
+| GET | `/progress?include_archived=` | → `{overall, tracks: [{slug, name, status, progress, mean_level, topics, topics_seen, attempts, topic_levels[]}]}` |
+| GET | `/topics?track=&include_archived=` | → `[{id, track_id, track, name, slug, sort_order, active, archived, …}]` |
+| POST | `/topics` | `{track, name}` → topic (201; 404 unknown track; 409 duplicate in the track) |
+| PATCH | `/topics/{ref}` | `{name?, active?, sort_order?}`; `ref` = id, name, slug or `track:slug` |
+| POST | `/topics/{ref}/move` · `/archive` · `/restore` | move: `{track}` (409 slug clash) |
 | POST | `/sessions` | `{mode, goal}` → session (201; 409 if one is still open) |
 | GET | `/sessions?n=` | newest first, with summaries |
 | GET | `/sessions/current` | → the one open session (404 if none) |
 | POST | `/sessions/current/end` | same body as below; ends the open session (409 if none) |
 | GET | `/sessions/{id}` | |
 | POST | `/sessions/{id}/end` | `{gains, habits_observed, next_session_plan[]}` → session incl. `summary` (409 if ended) |
-| POST | `/attempts` | `{session_id?, area, topic, item, result, hint_rung, target_seconds, time_seconds?, is_variant_of?, error_tags[], notes?}` → attempt incl. `interval_days`, `next_due`, `question_id` (201; `session_id` omitted or null → the open session, 409 if none; 404 unknown topic with the valid names; 409 session ended; 422 invalid enum with the valid values) |
-| GET | `/attempts/due?as_of=` | → due items, oldest first |
-| GET | `/mastery` | → one row per active topic |
-| PUT | `/mastery` | `{area, topic, level, notes?}` |
-| GET | `/error-tags?since=&last_n_sessions=` | → `{counts: {tag: n}, attempts_considered, sessions_considered}` |
+| POST | `/attempts` | `{session_id?, topic, track?, item, result, hint_rung, target_seconds, time_seconds?, is_variant_of?, error_tags[], notes?}` → attempt incl. `track`, `interval_days`, `next_due`, `question_id` (201; `session_id` omitted or null → the open session, 409 if none; 404 unknown topic with the valid names; 409 session ended or archived topic/track; 422 invalid enum with the valid values) |
+| GET | `/attempts/due?as_of=&include_archived=` | → due items, oldest first (active tracks and topics by default) |
+| GET | `/mastery?include_archived=` | → one row per active topic of the active tracks (+ archived ones, flagged, on request) |
+| PUT | `/mastery` | `{topic, level, notes?, track?}` |
+| GET | `/error-tags?since=&last_n_sessions=&include_archived=` | → `{counts: {tag: n}, attempts_considered, sessions_considered}` |
 | GET / POST | `/habit-notes` | `{text}` |
 | POST | `/import` | a session object with `attempts[]` (same fields as `/attempts` minus `session_id`, plus optional `attempted_at`) |
 
@@ -125,7 +143,8 @@ Already there before this integration: a question log (kind, source, topics as f
 outcome solved/failed/hint, time, insight), per-topic accuracy and weekly trends, an SM-2 review queue
 with again/hard/good/easy, focus-session timing, a job-application pipeline with deadlines and stages.
 
-Missing and added as the `tutor` module: areas and an editable per-area topic list; the four-way
+Missing and added as the `tutor` module: learning tracks (editable, weighted, archivable; areas until
+2026-11-25) with an editable per-track topic list; the four-way
 result; hint rung; error tags; mastery levels with notes; tutoring sessions with mode/goal/gains/habits/
 next plan and a computed summary; the tutor's own review rule and due list; habit notes; a JSON import.
 Interview deadlines were **not** duplicated: `add_deadline` writes to the existing applications pipeline.
@@ -165,7 +184,7 @@ Both paths must be absolute (Claude Desktop does not expand `~`); `which uv` pri
    port 8399, launches the MCP server over stdio, starts a session, logs two attempts, ends it and prints
    `get_mastery`. Nothing is written to the real database. (`--live` runs it against the real app.)
 3. Open (or restart) Claude Desktop → Settings → Developer: "focusos" should be listed as running. In a new chat
-   the tools icon shows 23 tools; ask "list my tutor topics" to see `list_topics` fire.
+   the tools icon shows 31 tools; ask "list my learning tracks" to see `list_tracks` fire.
 4. Logs: Claude Desktop → Settings → Developer → Open Logs Folder → `mcp-server-focusos.log` (the server
    logs to stderr only; stdout is the protocol).
 
@@ -174,23 +193,27 @@ Both paths must be absolute (Claude Desktop does not expand `~`); `which uv` pri
 | tool | arguments | returns |
 |---|---|---|
 | `start_session` | `mode`, `goal`, `block_id?` (a planned block from `get_day_plan`; links the session and puts the block in progress) | `{tutor_session_id, mode, goal, started_at, block_id, suggested_block?}` — without `block_id`, `suggested_block` is today's study/review block covering now (not linked automatically) |
-| `log_attempt` | `area`, `topic`, `item`, `result`, `hint_rung`, `target_seconds`, `tutor_session_id?` (default: the open session), `time_seconds?`, `is_variant_of?`, `error_tags?[]`, `notes?` | `{attempt_id, tutor_session_id, next_due, interval_days, area, topic, question_id}` |
+| `log_attempt` | `topic` (name, slug or `track:slug`), `item`, `result`, `hint_rung`, `target_seconds`, `tutor_session_id?` (default: the open session), `track?` (slug or name, to disambiguate), `time_seconds?`, `is_variant_of?`, `error_tags?[]`, `notes?` | `{attempt_id, tutor_session_id, next_due, interval_days, track, topic, question_id}`; an archived topic/track is refused with the restore call to make |
 | `end_session` | `gains`, `habits_observed`, `next_session_plan[]` (tutoring notes for next time — **not** a day plan), `tutor_session_id?` (default: the open session), `block_status?` (`done` default / `partial` / `skipped` for the linked block) | summary: `attempts, score (0–1), avg_hint_rung, pct_on_target, by_result, error_tag_counts, topics, duration_minutes` + the session fields |
 | `delete_session` | `tutor_session_id` | `{deleted, tutor_session_id}`; only for sessions with **no attempts** (empty planning-only sessions), 409 otherwise |
-| `get_mastery` | — | `[{area, topic, slug, level, label, last_seen, next_due, notes}]` |
-| `update_mastery` | `area`, `topic`, `level`, `notes?` | the updated row |
-| `get_due_items` | `as_of_date?` (default today) | `[{attempt_id, session_id, area, topic, item, result, hint_rung, error_tags, notes, next_due, days_overdue, is_variant_of, interval_days}]`, oldest first |
-| `get_error_tag_counts` | `since_date?`, `last_n_sessions?` | `{counts: {tag: n}, attempts_considered, sessions_considered}` |
+| `get_mastery` | `include_archived?` | `[{topic_id, track, topic, slug, level, label, last_seen, next_due, notes, attempts, archived}]` for the active tracks' active topics (all, flagged, with the flag) |
+| `update_mastery` | `topic`, `level`, `notes?`, `track?` | the updated row |
+| `get_due_items` | `as_of_date?` (default today), `include_archived?` | `[{attempt_id, session_id, track, topic, item, result, hint_rung, error_tags, notes, next_due, days_overdue, is_variant_of, interval_days}]`, oldest first, active tracks/topics only by default |
+| `get_error_tag_counts` | `since_date?`, `last_n_sessions?`, `include_archived?` | `{counts: {tag: n}, attempts_considered, sessions_considered}` |
+| `list_tracks` | `include_archived?` | `[{slug, name, status, description, weight, target_level, sort_order, plan_track_key, topics_active, topics_archived, archived_at}]` in sort order |
+| `add_track` / `update_track` | `name`, `description?`, `weight?`, `target_level?`, `plan_track_key?` / `track`, editable fields | the track (slug derived from the name, never changes) |
+| `archive_track` / `restore_track` | `track` | the track; archiving keeps everything and removes the track from progress, mastery, due items, error tags and plans until restored |
+| `move_topic` / `archive_topic` / `restore_topic` | `topic`, `new_track` / `topic` / `topic` | the topic `{topic_id, track, name, slug, archived, sort_order}` |
 | `get_recent_sessions` | `n` (default 5) | session summaries, newest first |
 | `add_habit_note` / `get_habit_notes` | `text` / — | note / list (oldest first) |
 | `add_deadline` / `get_deadlines` | `firm`, `date`, `format` / — | the application row as `{application_id, firm, role, date, stage, days_until, format}` / upcoming interviews soonest first |
-| `list_topics` / `add_topic` | `area?` / `area`, `topic` | topics / the new topic |
-| `get_stats` | — | Tony's attribute radar: `{computed_at, day_key, attributes: [{attribute_key, name, score (0–100 or null = no data), confidence (0–1), basis}], strengths, weaknesses}` |
+| `list_topics` / `add_topic` | `track?`, `include_archived?` / `track`, `topic` | topics / the new topic (`track` is validated against the existing tracks, slug or name) |
+| `get_stats` | `include_archived?` | `{computed_at, day_key, overall_progress, tracks: [{track, name, status, progress, mean_level, topics, topics_seen, attempts, weight, target_level}], attributes: [{attribute_key, name, score (0–100 or null = no data), confidence (0–1), basis}], strengths, weaknesses}`; archived tracks only on request and never in `overall_progress` |
 | `save_stats_snapshot` | `label?`, `note?` | the saved snapshot `{snapshot_id, taken_at, day_key, label, trigger, values[]}`; use it at the end of a study day |
-| `get_stats_history` | `attribute_key` | `{attribute_key, name, points: [{day_key, taken_at, label, trigger, score, confidence}] (oldest first), current}` |
-| `set_day_plan` | `date`, `blocks[]` (`{start, end, title, kind?, area?, mode?, notes?, optional?, priority?, topic_slugs?, attempt_ids?, track_key?}`), `summary?`, `work_window_start?`, `hard_stop?`, `deferred_notes?`, `expected_revision?` | **the way to plan a day** (never a session). One plan per date; idempotent: re-calling replaces the still-`planned` blocks and keeps in-progress/done/partial/skipped/moved ones (overlap with an in-progress or finished block → error listing the conflicts); stale `expected_revision` → error carrying the current plan. Returns the plan as `get_day_plan` does, plus `warnings` (outside the window / after the hard stop / an attempt in two blocks) |
-| `get_day_plan` | `date?` (default today) | `{date, exists, is_today, revision, status, source, summary, work_window_start, hard_stop, deferred_notes, window, current_block, blocks: [{block_id, start, end, title, kind, area, mode, status, status_note, optional, priority, track_key, notes, topics (with mastery level), items (due/covered), tutor_sessions, actual_start, actual_end, …}], coverage: {due_items_total, scheduled, covered, unscheduled[]}, totals: {planned_minutes, done_minutes, by_area, by_kind}}`; `exists: false` + the due items when there is no plan |
-| `update_block` | `block_id`, `status?` (`planned`/`done`/`partial`/`skipped`), `status_note?`, `notes?`, `start?`, `end?`, `title?`, `optional?`, `priority?`, `topic_slugs?`, `attempt_ids?` | the block as `get_day_plan` lists it (re-read after the update); done/partial/skipped fill `actual_end`; `planned` undoes. Topics must be in the block's area (review blocks may mix). Use `start_session(block_id=…)` to put a block in progress |
+| `get_stats_history` | `attribute_key` or `track` (exactly one) | `{attribute_key, name, points: [{day_key, taken_at, label, trigger, score, confidence}] (oldest first), current}` or `{track, name, points: [{day_key, taken_at, label, trigger, progress, mean_level, topics, topics_seen}], current}` (snapshots before 2026-11-25 carry no track figures) |
+| `set_day_plan` | `date`, `blocks[]` (`{start, end, title, kind?, learning_track?, mode?, notes?, optional?, priority?, topic_slugs?, attempt_ids?, track_key?}`), `summary?`, `work_window_start?`, `hard_stop?`, `deferred_notes?`, `expected_revision?` | **the way to plan a day** (never a session). One plan per date; idempotent: re-calling replaces the still-`planned` blocks and keeps in-progress/done/partial/skipped/moved ones (overlap with an in-progress or finished block → error listing the conflicts); stale `expected_revision` → error carrying the current plan. Returns the plan as `get_day_plan` does, plus `warnings` (outside the window / after the hard stop / an attempt in two blocks) |
+| `get_day_plan` | `date?` (default today) | `{date, exists, is_today, revision, status, source, summary, work_window_start, hard_stop, deferred_notes, window, current_block, blocks: [{block_id, start, end, title, kind, learning_track, mode, status, status_note, optional, priority, track_key, notes, topics (with track, mastery level, archived flag), items (due/covered), tutor_sessions, actual_start, actual_end, …}], coverage: {due_items_total, scheduled, covered, unscheduled[]}, totals: {planned_minutes, done_minutes, by_track, by_kind}}`; `exists: false` + the due items when there is no plan |
+| `update_block` | `block_id`, `status?` (`planned`/`done`/`partial`/`skipped`), `status_note?`, `notes?`, `start?`, `end?`, `title?`, `optional?`, `priority?`, `topic_slugs?`, `attempt_ids?`, `learning_track?` | the block as `get_day_plan` lists it (re-read after the update); done/partial/skipped fill `actual_end`; `planned` undoes. Topics must be in the block's learning track (review blocks may mix; archived topics are refused). Use `start_session(block_id=…)` to put a block in progress |
 | `move_block` | `block_id`, `to_date`, `start?`, `end?` | `{original (now moved), moved_to}`; the copy keeps notes/topics/items; without a time it takes its own slot if free, else the first free slot in the target window; breaks/meals never move |
 | `carry_over` | `from_date`, `to_date` | `{moved[], unmoved[{block, reason}]}` for every planned/partial work block of `from_date` |
 
@@ -228,8 +251,9 @@ time_seconds?, is_variant_of?, error_tags[], notes?, attempted_at?}]}`.
 4. **Attempts are mirrored into the app's question log** (`source = "Claude tutor"`) so the day's
    minimum-viable-day count, weak-topic stats and Today page include tutor work. The app's own SM-2
    queue is **not** fed by mirrored attempts (the tutor's rule above is the schedule for them).
-   Mapping: Prob/Stats → `probability`, Fin → `brainteaser`, Code → `leetcode`; correct/correct_too_slow
-   → solved, right_idea_flawed → hint, wrong → failed.
+   Mapping (since 2026-11-25, by the track's `plan_track_key`): probability → `probability`, brainteasers →
+   `brainteaser`, leetcode → `leetcode`, anything else → not mirrored; correct/correct_too_slow → solved,
+   right_idea_flawed → hint, wrong → failed.
 5. **Rule gap filled**: `correct` with rung 1 and `correct_too_slow` → +3 days.
 6. **Mastery auto-bump 0 → 1** on a topic's first attempt (Unseen → Exposed); every other level change
    is the tutor's call through `update_mastery`.
@@ -260,3 +284,15 @@ time_seconds?, is_variant_of?, error_tags[], notes?, attempted_at?}]}`.
     items were empty in the response before). Topic slugs from another area are refused with "topic(s) X
     (area Prob) don't match block area Code" instead of "unknown topic slug"; `review` blocks may mix areas.
     Project blocks no longer land on `leetcode` and admin blocks no longer on `applications`.
+12. **2026-11-25 learning tracks.** The fixed areas are gone. Topics belong to editable tracks
+    (`list_tracks`; slug or name wherever a tool takes `track`); progress, mastery, due items, error tags,
+    the stats radar and day plans cover ACTIVE tracks and topics only; `include_archived` brings the rest
+    back; archiving never deletes. `log_attempt` takes `topic` (+ optional `track`) and refuses archived
+    topics naming `restore_topic` / `restore_track`. `get_stats` adds `overall_progress` and per-track
+    progress (topic = min(1, level/target_level); track = mean over active topics; overall = weight-weighted
+    mean); `save_stats_snapshot` freezes them; `get_stats_history(track=…)` reads them back. Plan blocks
+    carry `learning_track` instead of `area`; topics of a non-review block must share one track; `track_key`
+    derives from the track's `plan_track_key`. Migration `7d2e4f1a9c03` mapped the old topics by name
+    prefix (ML:, C++:, Scratch:, CUDA:, Agents:) into six active tracks and archived Probability (quant) and
+    Quant finance; the prefixes were stripped from the topic names and slugs (`ml-training-loop` →
+    `training-loop`).

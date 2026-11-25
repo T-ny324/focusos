@@ -17,6 +17,7 @@ import os
 import sys
 from datetime import date, time
 from typing import Any, Literal
+from urllib.parse import quote
 
 import httpx
 from mcp.server.mcpserver import MCPServer
@@ -29,7 +30,6 @@ TIMEOUT = float(os.environ.get("FOCUSOS_MCP_TIMEOUT", "15"))
 logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="focusos-mcp %(message)s")
 log = logging.getLogger("focusos-mcp")
 
-Area = Literal["Prob", "Stats", "Fin", "Code"]
 Result = Literal["correct", "right_idea_flawed", "wrong", "correct_too_slow"]
 Mode = Literal[
     "drill_prob", "drill_code", "drill_mix", "learn", "mock", "review", "explain", "diagnostic"
@@ -62,8 +62,13 @@ server = MCPServer(
         "question attempted, and end_session when done. Only one tutor session is open at a time, "
         "so log_attempt and end_session default to it; pass tutor_session_id only to target a "
         "specific session. Read get_due_items and get_mastery at the start of a session. "
-        "get_stats is Tony's attribute radar (0-100 per attribute, with the basis); "
-        "save_stats_snapshot at the end of a study day records it for history. Day plans: "
+        "Topics live in learning tracks (list_tracks): progress, mastery, due items, error tags "
+        "and day plans cover ACTIVE tracks and topics only; archived ones keep every attempt and "
+        "level and come back with restore_track / restore_topic. add_track, update_track, "
+        "add_topic and move_topic shape the curriculum; `track` arguments take a slug or a name. "
+        "get_stats is Tony's attribute radar (0-100 per attribute, with the basis) plus per-track "
+        "progress and the overall figure; save_stats_snapshot at the end of a study day records "
+        "both for history. Day plans: "
         "set_day_plan writes a dated, time-blocked plan (one plan per date, idempotent) and "
         "get_day_plan reads it with due-item coverage; never open a tutor session just to store "
         "a plan. All dates are YYYY-MM-DD in Europe/London; a day rolls over at 04:00."
@@ -114,6 +119,14 @@ def _call(method: str, path: str, *, json: Any = None, params: dict[str, Any] | 
 
 def _today() -> str:
     return str(_call("GET", "/health")["day_key"])
+
+
+def _ref(value: str, name: str) -> str:
+    """A track/topic reference as a URL path segment (names may hold "/", "&", spaces)."""
+    text = value.strip()
+    if not text:
+        raise FocusOSError(f"{name} is required")
+    return quote(text, safe="")
 
 
 def _day(value: str | None, name: str) -> str | None:
@@ -195,31 +208,33 @@ def _suggested_block() -> dict[str, Any] | None:
 
 @server.tool()
 def log_attempt(
-    area: Area,
     topic: str,
     item: str,
     result: Result,
     hint_rung: int,
     target_seconds: int,
     tutor_session_id: int | None = None,
+    track: str | None = None,
     time_seconds: int | None = None,
     is_variant_of: int | None = None,
     error_tags: list[ErrorTag] | None = None,
     notes: str | None = None,
 ) -> dict[str, Any]:
     """Log one attempted question into the currently open tutor session (or into
-    `tutor_session_id` if given). `topic` must be an existing topic name for the area (see
-    list_topics / add_topic). `hint_rung` 0 = unaided … 4 = full solution given. `is_variant_of` is
-    the attempt_id of the original problem when this is a variant. Returns attempt_id, the session
-    it was logged into and the computed review date (`next_due`, `interval_days`). Fails with a
-    clear message when no session is open: call start_session first."""
+    `tutor_session_id` if given). `topic` is an existing topic name or slug (see list_topics /
+    add_topic); pass `track` (slug or name) or write `track:topic` when the same topic name
+    exists in two tracks. An archived topic or track is refused with the restore call to make.
+    `hint_rung` 0 = unaided … 4 = full solution given. `is_variant_of` is the attempt_id of the
+    original problem when this is a variant. Returns attempt_id, the session it was logged into
+    and the computed review date (`next_due`, `interval_days`). Fails with a clear message when
+    no session is open: call start_session first."""
     if not 0 <= hint_rung <= 4:
         raise FocusOSError(
             "hint_rung must be an integer from 0 (unaided) to 4 (full solution given)"
         )
     body = {
         "session_id": tutor_session_id,
-        "area": area,
+        "track": track,
         "topic": topic,
         "item": item,
         "result": result,
@@ -237,7 +252,7 @@ def log_attempt(
         "next_due": row["next_due"],
         "interval_days": row["interval_days"],
         "topic": row["topic"],
-        "area": row["area"],
+        "track": row["track"],
         "question_id": row.get("question_id"),
     }
 
@@ -304,38 +319,52 @@ def _summary(session: dict[str, Any]) -> dict[str, Any]:
 
 
 @server.tool()
-def get_mastery() -> list[dict[str, Any]]:
-    """Every active topic with its mastery level (0 Unseen, 1 Exposed, 2 Assisted, 3 Independent,
-    4 Interview-ready), last_seen, next_due and notes."""
-    return list(_call("GET", "/tutor/mastery"))
+def get_mastery(include_archived: bool = False) -> list[dict[str, Any]]:
+    """Every topic of the ACTIVE tracks with its track, mastery level (0 Unseen, 1 Exposed,
+    2 Assisted, 3 Independent, 4 Interview-ready), last_seen, next_due, notes and attempt count.
+    `include_archived=true` adds archived tracks' and topics' rows (flagged `archived`)."""
+    return list(_call("GET", "/tutor/mastery", params={"include_archived": include_archived}))
 
 
 @server.tool()
-def update_mastery(area: Area, topic: str, level: int, notes: str | None = None) -> dict[str, Any]:
-    """Set a topic's mastery level (0–4) and optionally replace its notes."""
+def update_mastery(
+    topic: str, level: int, notes: str | None = None, track: str | None = None
+) -> dict[str, Any]:
+    """Set a topic's mastery level (0–4) and optionally replace its notes. `track` (slug or name)
+    disambiguates a topic name that exists in several tracks."""
     if not 0 <= level <= 4:
         raise FocusOSError("level must be 0 (Unseen) … 4 (Interview-ready)")
-    body: dict[str, Any] = {"area": area, "topic": topic, "level": level}
+    body: dict[str, Any] = {"topic": topic, "level": level}
+    if track is not None:
+        body["track"] = track
     if notes is not None:
         body["notes"] = notes
     return dict(_call("PUT", "/tutor/mastery", json=body))
 
 
 @server.tool()
-def get_due_items(as_of_date: str | None = None) -> list[dict[str, Any]]:
-    """Attempts due for review on or before `as_of_date` (default today), oldest due first. Re-log
-    a reviewed item with log_attempt (pass is_variant_of=attempt_id for a variant)."""
-    params = {"as_of": _day(as_of_date, "as_of_date")} if as_of_date else {}
+def get_due_items(
+    as_of_date: str | None = None, include_archived: bool = False
+) -> list[dict[str, Any]]:
+    """Attempts due for review on or before `as_of_date` (default today), oldest due first, on
+    ACTIVE tracks and topics only (`include_archived=true` lists the parked ones too). Re-log a
+    reviewed item with log_attempt (pass is_variant_of=attempt_id for a variant)."""
+    params: dict[str, Any] = {"include_archived": include_archived}
+    if as_of_date:
+        params["as_of"] = _day(as_of_date, "as_of_date")
     return list(_call("GET", "/tutor/attempts/due", params=params))
 
 
 @server.tool()
 def get_error_tag_counts(
-    since_date: str | None = None, last_n_sessions: int | None = None
+    since_date: str | None = None,
+    last_n_sessions: int | None = None,
+    include_archived: bool = False,
 ) -> dict[str, Any]:
-    """Counts per error tag, optionally since a date and/or over the last N sessions (both
-    filters apply together)."""
-    params: dict[str, Any] = {}
+    """Counts per error tag over attempts on ACTIVE tracks and topics (`include_archived=true`
+    for all), optionally since a date and/or over the last N sessions (both filters apply
+    together)."""
+    params: dict[str, Any] = {"include_archived": include_archived}
     if since_date:
         params["since"] = _day(since_date, "since_date")
     if last_n_sessions is not None:
@@ -343,20 +372,152 @@ def get_error_tag_counts(
     return dict(_call("GET", "/tutor/error-tags", params=params))
 
 
+# --- learning tracks ---------------------------------------------------------------------
+
+
+def _track_out(t: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "slug": t["slug"],
+        "name": t["name"],
+        "status": t["status"],
+        "description": t.get("description"),
+        "weight": t["weight"],
+        "target_level": t["target_level"],
+        "sort_order": t["sort_order"],
+        "plan_track_key": t.get("plan_track_key"),
+        "topics_active": t["topics_active"],
+        "topics_archived": t["topics_archived"],
+        "archived_at": t.get("archived_at"),
+    }
+
+
+@server.tool()
+def list_tracks(include_archived: bool = False) -> list[dict[str, Any]]:
+    """The learning tracks (groups of topics) in sort order: slug (use it as `track`
+    elsewhere), name, status (active / archived), weight (its share of the overall progress),
+    target_level (the mastery level that counts as 100 % for a topic), plan_track_key (the
+    FocusOS priority track day plans and the practice mirror file its time under) and topic
+    counts. Archived tracks appear only with `include_archived=true`."""
+    rows = _call("GET", "/tutor/tracks", params={"include_archived": include_archived})
+    return [_track_out(t) for t in rows]
+
+
+@server.tool()
+def add_track(
+    name: str,
+    description: str | None = None,
+    weight: float = 1.0,
+    target_level: int = 4,
+    plan_track_key: str | None = None,
+) -> dict[str, Any]:
+    """Create a learning track (its slug is derived from the name; 409 if one exists). Then
+    add_topic to fill it. `plan_track_key` names the FocusOS priority track (probability,
+    leetcode, ml_pipelines, agentic_ai, fpga, …) its study blocks are filed under; without one,
+    day-plan blocks on this track need an explicit track_key."""
+    body: dict[str, Any] = {"name": name, "weight": weight, "target_level": target_level}
+    if description is not None:
+        body["description"] = description
+    if plan_track_key is not None:
+        body["plan_track_key"] = plan_track_key
+    return _track_out(_call("POST", "/tutor/tracks", json=body))
+
+
+@server.tool()
+def update_track(
+    track: str,
+    name: str | None = None,
+    description: str | None = None,
+    weight: float | None = None,
+    target_level: int | None = None,
+    sort_order: int | None = None,
+    plan_track_key: str | None = None,
+) -> dict[str, Any]:
+    """Change a learning track's editable fields (only the ones passed; the slug never changes).
+    `track` is the slug or name from list_tracks. Pass "" for `description` or `plan_track_key`
+    to clear it. A name that another track already uses (as name or slug) is refused."""
+    body: dict[str, Any] = {}
+    for key, value in (
+        ("name", name),
+        ("description", description),
+        ("weight", weight),
+        ("target_level", target_level),
+        ("sort_order", sort_order),
+        ("plan_track_key", plan_track_key),
+    ):
+        if value is None:
+            continue
+        body[key] = None if key in ("description", "plan_track_key") and value == "" else value
+    if not body:
+        raise FocusOSError("nothing to update: pass at least one field")
+    return _track_out(_call("PATCH", f"/tutor/tracks/{_ref(track, 'track')}", json=body))
+
+
+@server.tool()
+def archive_track(track: str) -> dict[str, Any]:
+    """Stop focusing on a learning track: it leaves progress, mastery, due items, error tags and
+    day plans, keeps every attempt and level, and restore_track brings it back as it was."""
+    return _track_out(_call("POST", f"/tutor/tracks/{_ref(track, 'track')}/archive"))
+
+
+@server.tool()
+def restore_track(track: str) -> dict[str, Any]:
+    """Make an archived learning track active again (its levels and reviews were kept)."""
+    return _track_out(_call("POST", f"/tutor/tracks/{_ref(track, 'track')}/restore"))
+
+
 # --- topics ----------------------------------------------------------------------------
 
 
-@server.tool()
-def list_topics(area: Area | None = None) -> list[dict[str, Any]]:
-    """The editable topic list (per area). Use the `name` values as `topic` in log_attempt."""
-    params = {"area": area} if area else {}
-    return list(_call("GET", "/tutor/topics", params=params))
+def _topic_out(t: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "topic_id": t["id"],
+        "track": t["track"],
+        "name": t["name"],
+        "slug": t["slug"],
+        "archived": t["archived"],
+        "sort_order": t["sort_order"],
+    }
 
 
 @server.tool()
-def add_topic(area: Area, topic: str) -> dict[str, Any]:
-    """Add a topic to an area (409 if it already exists)."""
-    return dict(_call("POST", "/tutor/topics", json={"area": area, "name": topic}))
+def list_topics(track: str | None = None, include_archived: bool = False) -> list[dict[str, Any]]:
+    """The editable topic list (per track with `track` = slug or name). Use the `name` or `slug`
+    values as `topic` in log_attempt. Archived topics and tracks appear only with
+    `include_archived=true`."""
+    params: dict[str, Any] = {"include_archived": include_archived}
+    if track:
+        params["track"] = track
+    return [_topic_out(t) for t in _call("GET", "/tutor/topics", params=params)]
+
+
+@server.tool()
+def add_topic(track: str, topic: str) -> dict[str, Any]:
+    """Add a topic to a learning track (`track` = slug or name from list_tracks; unknown tracks
+    are refused naming the active ones; 409 if the topic already exists there)."""
+    return _topic_out(_call("POST", "/tutor/topics", json={"track": track, "name": topic}))
+
+
+@server.tool()
+def move_topic(topic: str, new_track: str) -> dict[str, Any]:
+    """Move a topic (with its mastery and attempts) to another learning track. `topic` is a name,
+    slug or `track:slug`; `new_track` a slug or name."""
+    return _topic_out(
+        _call("POST", f"/tutor/topics/{_ref(topic, 'topic')}/move", json={"track": new_track})
+    )
+
+
+@server.tool()
+def archive_topic(topic: str) -> dict[str, Any]:
+    """Archive one topic: it leaves progress, due items and plans but keeps its level and
+    attempts; log_attempt on it is refused until restore_topic."""
+    return _topic_out(_call("POST", f"/tutor/topics/{_ref(topic, 'topic')}/archive"))
+
+
+@server.tool()
+def restore_topic(topic: str) -> dict[str, Any]:
+    """Make an archived topic active again. Refused while its track is archived (restore_track
+    first)."""
+    return _topic_out(_call("POST", f"/tutor/topics/{_ref(topic, 'topic')}/restore"))
 
 
 # --- habit notes -----------------------------------------------------------------------
@@ -457,12 +618,32 @@ def _axis(ax: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _track_progress(t: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "track": t["slug"],
+        "name": t["name"],
+        "status": t["status"],
+        "progress": t["progress"],
+        "mean_level": t["mean_level"],
+        "topics": t["topics"],
+        "topics_seen": t["topics_seen"],
+        "attempts": t["attempts"],
+        "weight": t["weight"],
+        "target_level": t["target_level"],
+    }
+
+
 @server.tool()
-def get_stats() -> dict[str, Any]:
-    """Tony's current attribute radar: each attribute's score (0-100, null = no data yet), a
-    confidence (0-1) and the basis it was computed from, plus the top-2 strengths and the 2 weakest
-    attributes. Scores combine tutor mastery, practice accuracy and curriculum progress."""
+def get_stats(include_archived: bool = False) -> dict[str, Any]:
+    """Tony's progress: `overall_progress` (0-100, the weight-weighted mean of the ACTIVE
+    learning tracks) and `tracks` (per-track progress = mean over its active topics of
+    level/target_level, capped; archived tracks only with `include_archived=true`, never in the
+    overall figure), plus the attribute radar: each attribute's score (0-100, null = no data
+    yet), a confidence (0-1) and the basis it was computed from, and the top-2 strengths / 2
+    weakest attributes. Radar scores combine tutor mastery on active tracks, practice accuracy
+    and curriculum progress."""
     radar = _call("GET", "/profile/stats/current")
+    progress = _call("GET", "/tutor/progress", params={"include_archived": include_archived})
     by_key = {ax["attribute_key"]: ax for ax in radar["axes"]}
 
     def named(keys: list[str]) -> list[dict[str, Any]]:
@@ -475,6 +656,8 @@ def get_stats() -> dict[str, Any]:
     return {
         "computed_at": radar["computed_at"],
         "day_key": radar["day_key"],
+        "overall_progress": progress["overall"],
+        "tracks": [_track_progress(t) for t in progress["tracks"]],
         "attributes": [_axis(ax) for ax in radar["axes"]],
         "strengths": named(radar["strengths"]),
         "weaknesses": named(radar["weaknesses"]),
@@ -483,8 +666,9 @@ def get_stats() -> dict[str, Any]:
 
 @server.tool()
 def save_stats_snapshot(label: str | None = None, note: str | None = None) -> dict[str, Any]:
-    """Freeze the current stats radar as a dated snapshot (e.g. at the end of a study day) so each
-    attribute's history can be compared later. `label` is a short title, `note` free text."""
+    """Freeze the current stats radar and the per-track progress of the ACTIVE learning tracks
+    as a dated snapshot (e.g. at the end of a study day) so each attribute's and track's history
+    can be compared later. `label` is a short title, `note` free text."""
     body: dict[str, Any] = {}
     if label and label.strip():
         body["label"] = label.strip()
@@ -497,6 +681,18 @@ def save_stats_snapshot(label: str | None = None, note: str | None = None) -> di
         "day_key": snap["day_key"],
         "label": snap.get("label"),
         "trigger": snap["trigger"],
+        "overall_progress": snap.get("overall_progress"),
+        "tracks": [
+            {
+                "track": t["track_slug"],
+                "name": t["track_name"],
+                "progress": t["progress"],
+                "mean_level": t["mean_level"],
+                "topics": t["topics"],
+                "topics_seen": t["topics_seen"],
+            }
+            for t in snap.get("tracks", [])
+        ],
         "values": [
             {
                 "attribute_key": v["attribute_key"],
@@ -510,12 +706,35 @@ def save_stats_snapshot(label: str | None = None, note: str | None = None) -> di
 
 
 @server.tool()
-def get_stats_history(attribute_key: str) -> dict[str, Any]:
-    """How one attribute's score moved across saved snapshots (oldest first) plus its live value.
-    Use the attribute_key values from get_stats."""
-    key = attribute_key.strip()
-    if not key:
-        raise FocusOSError("attribute_key is required (see get_stats)")
+def get_stats_history(attribute_key: str | None = None, track: str | None = None) -> dict[str, Any]:
+    """How one attribute's score (`attribute_key` from get_stats) or one learning track's
+    progress (`track` slug from list_tracks) moved across saved snapshots, oldest first, plus the
+    live value. Snapshots taken before 2026-11-25 carry no per-track figures."""
+    key = (attribute_key or "").strip()
+    slug = (track or "").strip()
+    if bool(key) == bool(slug):
+        raise FocusOSError("pass exactly one of attribute_key (see get_stats) or track")
+    if slug:
+        hist = _call("GET", "/profile/stats/track-history", params={"track": slug})
+        current = hist.get("current")
+        return {
+            "track": hist["track_slug"],
+            "name": hist["name"],
+            "points": [
+                {
+                    "day_key": p["day_key"],
+                    "taken_at": p["taken_at"],
+                    "label": p.get("label"),
+                    "trigger": p["trigger"],
+                    "progress": p["progress"],
+                    "mean_level": p["mean_level"],
+                    "topics": p["topics"],
+                    "topics_seen": p["topics_seen"],
+                }
+                for p in hist["points"]
+            ],
+            "current": _track_progress(current) if current else None,
+        }
     hist = _call("GET", "/profile/stats/history", params={"attribute_key": key})
     current = hist.get("current")
     return {
@@ -550,8 +769,10 @@ class PlanBlock(BaseModel):
         description="study (deep work on a topic), review (due items), project, admin, break, "
         "meal, unavailable, stop",
     )
-    area: Literal["Prob", "Stats", "Fin", "Code"] | None = Field(
-        default=None, description="tutor area; also picks the default track for work blocks"
+    learning_track: str | None = Field(
+        default=None,
+        description="learning track (slug or name from list_tracks) the block works on; omitted, "
+        "the first topic's track. Picks the default track_key through its plan_track_key",
     )
     mode: Mode | None = Field(default=None, description="the start_session mode to use for it")
     notes: str | None = Field(
@@ -569,13 +790,13 @@ class PlanBlock(BaseModel):
     )
     track_key: str | None = Field(
         default=None,
-        description="FocusOS track key (probability, leetcode, ml_pipelines, wifi_scanner, "
-        "dsp_projects, fpga, projects, applications, …). Omitted, it is derived kind first: "
-        "project → `projects` (name wifi_scanner / dsp_projects / fpga here to file the time on "
-        "that project instead); admin → no track (Buffer, Log & wrap are not study time); "
-        "study/review from `area` (Prob/Stats → probability, Fin → brainteasers, Code → "
-        "leetcode, Code with an ml-* topic → ml_pipelines), else from the first topic's area. "
-        "A study/review block with neither area, topics nor track_key is rejected",
+        description="FocusOS priority track key (probability, leetcode, ml_pipelines, "
+        "wifi_scanner, dsp_projects, fpga, projects, applications, …). Omitted, it is derived "
+        "kind first: project → `projects` (name wifi_scanner / dsp_projects / fpga here to file "
+        "the time on that project instead); admin → no track (Buffer, Log & wrap are not study "
+        "time); study/review from the learning track's plan_track_key (`learning_track`, else "
+        "the first topic's track). A study/review block with neither learning track, topics "
+        "nor track_key is rejected",
     )
 
 
@@ -587,7 +808,7 @@ def _block_summary(block: dict[str, Any]) -> dict[str, Any]:
         "end": block["end_time"][:5],
         "title": block["action"],
         "kind": "study" if kind == "focus" else kind,
-        "area": block.get("area"),
+        "learning_track": block.get("learning_track"),
         "mode": block.get("mode"),
         "status": block["status"],
         "optional": block.get("optional", False),
@@ -608,13 +829,19 @@ def _block_full(block: dict[str, Any]) -> dict[str, Any]:
             "actual_minutes": block.get("actual_minutes"),
             "moved_to_block_id": block.get("moved_to_block_id"),
             "topics": [
-                {"slug": t["slug"], "name": t["name"], "area": t["area"], "level": t["level"]}
+                {
+                    "slug": t["slug"],
+                    "name": t["name"],
+                    "track": t["track"],
+                    "level": t["level"],
+                    "archived": t.get("archived", False),
+                }
                 for t in block.get("topics", [])
             ],
             "items": [
                 {
                     "attempt_id": i["attempt_id"],
-                    "area": i["area"],
+                    "track": i["track"],
                     "topic": i["topic"],
                     "item": i["item"],
                     "next_due": i["next_due"],
@@ -681,7 +908,7 @@ def _block_payload(b: PlanBlock | dict[str, Any]) -> dict[str, Any]:
         "end_time": _hhmm(block.end, "end"),
         "action": block.title.strip(),
         "kind": kind,
-        "area": block.area,
+        "learning_track": block.learning_track,
         "mode": block.mode,
         "notes": block.notes,
         "optional": block.optional,
@@ -711,15 +938,16 @@ def set_day_plan(
     conflicts). Read get_day_plan first and pass its `revision` as `expected_revision` so you
     never overwrite a plan another chat or Tony changed meanwhile. Each block: start, end
     (HH:MM), title, kind, optional notes/optional/priority/topic_slugs/attempt_ids/mode. Tracks
-    (see PlanBlock): study/review blocks need `area`, topics or an explicit `track_key`; project
-    blocks go on the `projects` track unless `track_key` names one; admin blocks get no track.
-    Topics: a slug that exists in no area is rejected as unknown; a slug from another area than
-    the block's is rejected naming both areas (a Prob topic on a Code study block) — except on
-    `review` blocks, which may mix areas (an evening recall across Prob/Fin/Code; the track then
-    follows `area`, else the first topic's area). Rejected as a whole on: bad times, end <=
-    start, overlapping blocks, unknown topic slug or attempt id, a topic from another area on a
-    non-review block, a study/review block whose track cannot be derived, a date more than 60
-    days in the past. Accepted with `warnings` when a block lies outside
+    (see PlanBlock): study/review blocks need a `learning_track`, topics or an explicit
+    `track_key`; project blocks go on the `projects` track unless `track_key` names one; admin
+    blocks get no track. Topics: a slug that exists in no track is rejected as unknown; an
+    archived topic or track is rejected (restore it first); a topic from another learning track
+    than the block's is rejected naming both tracks — except on `review` blocks, which may mix
+    tracks (an evening recall across several; the track_key then follows `learning_track`, else
+    the first topic's track). Rejected as a whole on: bad times, end <= start, overlapping
+    blocks, unknown topic slug or attempt id, a topic from another track on a non-review block, a
+    study/review block whose track cannot be derived, a date more than 60 days in the past.
+    Accepted with `warnings` when a block lies outside
     work_window_start–hard_stop or an attempt is in two blocks. `summary`/`deferred_notes`:
     omitted = keep, "" = clear. Returns the full plan as get_day_plan does."""
     day = _day(date, "date")
@@ -761,8 +989,9 @@ def get_day_plan(date: str | None = None) -> dict[str, Any]:
     """The day plan for `date` (default today, local) with every block's status, notes, linked
     topics (with mastery level), linked due items (`covered` once re-logged in a linked session)
     and tutor sessions; `current_block` (today only); `coverage` = due items as of that date vs
-    the ones scheduled in blocks (`unscheduled` lists what is not planned anywhere); `totals` =
-    planned minutes by area/kind and done minutes. Without a plan it returns `exists: false` and
+    the ones scheduled in blocks (`unscheduled` lists what is not planned anywhere; archived
+    tracks' items are not due); `totals` = planned minutes by learning track / kind and done
+    minutes. Without a plan it returns `exists: false` and
     the due items — never an error. Use the `revision` with set_day_plan and the block_ids with
     start_session / update_block / move_block."""
     params = {"day_key": _day(date, "date")} if date else None
@@ -782,16 +1011,21 @@ def update_block(
     priority: int | None = None,
     topic_slugs: list[str] | None = None,
     attempt_ids: list[int] | None = None,
+    learning_track: str | None = None,
 ) -> dict[str, Any]:
     """Edit one block in place (only the fields you pass change). `status`: done / partial /
     skipped close it and fill its actual end time; `planned` undoes that. To put a block in
     progress use start_session(block_id=…), not this. Times are validated like set_day_plan
     (no overlap with the day's other live blocks). `attempt_ids` / `topic_slugs` replace the
     block's links (e.g. to schedule an unscheduled due item: pass the existing ids plus the new
-    one); topics follow set_day_plan's area rule (they must be in the block's area, except on
-    review blocks, which may mix areas). Returns the block exactly as get_day_plan lists it,
-    re-read after the update (topics with mastery, items, tutor sessions, window flags)."""
+    one); topics follow set_day_plan's track rule (they must be in the block's learning track,
+    except on review blocks, which may mix tracks; archived topics are refused).
+    `learning_track=""` clears the block's learning track (it then follows its first topic).
+    Returns the block exactly as get_day_plan lists it, re-read after the update (topics with
+    mastery, items, tutor sessions, window flags)."""
     body: dict[str, Any] = {}
+    if learning_track is not None:
+        body["learning_track"] = learning_track
     if status is not None:
         body["status"] = status
     if status_note is not None:

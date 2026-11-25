@@ -1,34 +1,99 @@
-# Tutor topics per area (editable: add_topic via MCP, POST /api/tutor/topics, or edit here and `make seed`).
-# Stats and Fin start empty on purpose — the tutor adds topics as they come up.
+# Learning tracks and their topics (Profile > Progress, Settings > Learning tracks, MCP add_track /
+# add_topic). The seed inserts missing tracks (by slug of the name) and missing topics (by slug within
+# the track) and never changes existing rows, so renames, archiving, weights and targets stay as set.
+# plan_track_key: the priority track (seed/tracks.yaml key) day plans file the time under; it also
+# decides the practice mirror (probability / brainteasers / leetcode kinds; other keys = no mirror).
 tutor:
-  topics:
-    - { area: Prob, name: "Counting & symmetry" }
-    - { area: Prob, name: "Conditional/Bayes" }
-    - { area: Prob, name: "Expectation & indicators" }
-    - { area: Prob, name: "Markov/first-step" }
-    - { area: Prob, name: "Distributions & normal approx" }
-    - { area: Prob, name: "Continuous/geometric" }
-    - { area: Prob, name: "Covariance & correlation" }
-    - { area: Code, name: "Hashing" }
-    - { area: Code, name: "Two pointers/sliding window" }
-    - { area: Code, name: "Prefix sums" }
-    - { area: Code, name: "Stack/queue" }
-    - { area: Code, name: "Heap" }
-    - { area: Code, name: "Binary search on answer" }
-    - { area: Code, name: "Greedy" }
-    - { area: Code, name: "1D DP" }
-    - { area: Code, name: "2D DP" }
-    - { area: Code, name: "Subsequence DP" }
-    - { area: Code, name: "Maths/number theory" }
-    - { area: Code, name: "ML: Tensors & autograd" }
-    - { area: Code, name: "ML: Dataset & DataLoader" }
-    - { area: Code, name: "ML: Training loop" }
-    - { area: Code, name: "ML: Evaluation & leakage" }
-    - { area: Code, name: "ML: CNN" }
-    - { area: Code, name: "ML: Checkpointing, early stopping, seeding" }
-    - { area: Code, name: "ML: Optimisers & LR schedulers" }
-    - { area: Code, name: "ML: Fine-tuning pretrained" }
-    - { area: Code, name: "ML: sklearn pipelines" }
-    - { area: Code, name: "ML: LSTM & sequences" }
-    - { area: Code, name: "ML: Attention & transformer" }
-    - { area: Code, name: "ML: Debugging" }
+  tracks:
+    - name: LeetCode (NeetCode 150)
+      plan_track_key: leetcode
+      topics:
+        - Hashing
+        - Two pointers/sliding window
+        - Prefix sums
+        - Stack/queue
+        - Heap
+        - Binary search on answer
+        - Greedy
+        - 1D DP
+        - 2D DP
+        - Subsequence DP
+        - Maths/number theory
+    - name: ML from scratch (NumPy)
+      plan_track_key: ml_pipelines
+      topics:
+        - Linear regression & ridge
+        - Logistic & softmax regression
+        - Evaluation, CV & metrics
+        - k-NN & k-means
+        - PCA via SVD
+        - GMM & EM
+        - Decision tree & random forest
+        - MLP & backprop
+        - Optimisers & initialisation
+        - Dropout & normalisation layers
+        - Conv layer (im2col)
+        - Attention & multi-head
+        - Transformer block & tiny GPT
+        - Gaussian process regression
+    - name: ML frameworks (PyTorch)
+      plan_track_key: ml_pipelines
+      topics:
+        - Tensors & autograd
+        - Dataset & DataLoader
+        - Training loop
+        - Evaluation & leakage
+        - CNN
+        - Checkpointing, early stopping, seeding
+        - Optimisers & LR schedulers
+        - Fine-tuning pretrained
+        - sklearn pipelines
+        - LSTM & sequences
+        - Attention & transformer
+        - Debugging
+    - name: CUDA & GPU kernels
+      plan_track_key: ml_pipelines
+      topics:
+        - GPU execution model (SMs, warps, blocks)
+        - Memory hierarchy & coalescing
+        - Core kernels (vector add, reduction, tiled matmul)
+        - Profiling, occupancy & roofline
+        - DL kernels (fusion, FlashAttention, Triton)
+    - name: Agentic AI
+      plan_track_key: agentic_ai
+      topics:
+        - LLM APIs & tool calling
+        - Agent loop from scratch (ReAct, stop conditions)
+        - Context & memory management
+        - Embeddings & RAG
+        - MCP servers & tools
+        - Multi-agent orchestration
+        - Evals & testing
+        - Observability & monitoring (traces, cost, latency)
+        - Guardrails, permissions & prompt injection
+        - Deployment (retries, rate limits, human-in-the-loop)
+    - name: C++ (Prinz & Prinz)
+      description: Working through Kirch-Prinz & Prinz, A Complete Guide to Programming in C++
+      plan_track_key: leetcode
+      topics:
+        - Memory, pointers & references
+        - Classes, constructors & const
+        - Inheritance & polymorphism
+        - Move semantics & rule of 3/5/0
+        - Smart pointers & RAII
+        - Templates
+        - STL containers & complexity
+        - Concurrency
+    - name: Probability (quant)
+      plan_track_key: probability
+      topics:
+        - Counting & symmetry
+        - Conditional/Bayes
+        - Expectation & indicators
+        - Markov/first-step
+        - Distributions & normal approx
+        - Continuous/geometric
+        - Covariance & correlation
+    - name: Quant finance
+      plan_track_key: brainteasers
+      topics: []

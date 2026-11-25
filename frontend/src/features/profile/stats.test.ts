@@ -140,7 +140,7 @@ describe('slugKey', () => {
 
 describe('normalizeSource', () => {
   const full = {
-    kind: 'tutor_area' as const,
+    kind: 'tutor_track' as const,
     ref: 'Prob',
     topic_prefix: ' Bayes ',
     exclude_prefix: '  ',
@@ -151,7 +151,7 @@ describe('normalizeSource', () => {
   }
   it('keeps only the fields the kind uses', () => {
     expect(normalizeSource(full)).toEqual({
-      kind: 'tutor_area',
+      kind: 'tutor_track',
       ref: 'Prob',
       topic_prefix: 'Bayes',
       exclude_prefix: null,
