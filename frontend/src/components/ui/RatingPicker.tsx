@@ -37,7 +37,7 @@ export function RatingPicker({
             key={n}
             type="button"
             onClick={() => onChange(n)}
-            className={`h-8 min-w-9 px-2.5 text-sm whitespace-nowrap transition ${
+            className={`h-8 min-w-9 px-2.5 text-sm whitespace-nowrap transition pointer-coarse:h-11 pointer-coarse:min-w-11 ${
               value === n ? 'bg-accent text-black' : 'text-muted hover:bg-panel-2 hover:text-fg'
             }`}
             aria-pressed={value === n}

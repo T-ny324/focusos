@@ -110,7 +110,7 @@ export function ProgressCard() {
                 type="button"
                 aria-expanded={showArchived}
                 onClick={() => setShowArchived((s) => !s)}
-                className="text-xs text-muted hover:text-fg"
+                className="text-xs text-muted hover:text-fg pointer-coarse:py-2"
               >
                 {showArchived ? '▾' : '▸'} Archived ({archived.length})
               </button>
@@ -119,7 +119,7 @@ export function ProgressCard() {
                   {archived.map((t) => (
                     <li
                       key={t.id}
-                      className="flex items-center justify-between gap-3 text-sm opacity-80"
+                      className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm opacity-80"
                     >
                       <span>
                         {t.name}{' '}

@@ -112,7 +112,7 @@ export function TagInput({
               type="button"
               tabIndex={-1}
               aria-label={`Remove ${t}`}
-              className="text-muted hover:text-bad"
+              className="text-muted hover:text-bad pointer-coarse:px-2 pointer-coarse:text-base"
               onClick={(e) => {
                 e.stopPropagation()
                 remove(t)
@@ -145,7 +145,7 @@ export function TagInput({
               tabIndex={-1}
               onMouseDown={(e) => e.preventDefault()} // keep focus in the input
               onClick={() => add(c)}
-              className={`rounded border px-1.5 py-0.5 text-xs transition ${
+              className={`rounded border px-1.5 py-0.5 text-xs transition pointer-coarse:px-2.5 pointer-coarse:py-2 ${
                 i === active ? 'border-accent text-fg' : 'border-border text-muted hover:text-fg'
               }`}
             >

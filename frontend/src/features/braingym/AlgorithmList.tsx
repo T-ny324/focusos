@@ -44,7 +44,9 @@ export function AlgorithmList({
   return (
     <div>
       {algs.isSuccess && all.length === 0 ? (
-        <p className="text-sm text-muted">No algorithms yet. Press a to add one.</p>
+        <p className="text-sm text-muted">
+          No algorithms yet. <span className="pointer-coarse:hidden">Press a to add one.</span>
+        </p>
       ) : null}
       <div className="space-y-4">
         {byGroup
@@ -65,7 +67,7 @@ export function AlgorithmList({
                       checked={a.learned}
                       onChange={() => toggleLearned(a)}
                       aria-label={`${a.name} learned`}
-                      className="mt-1 accent-[var(--color-accent)]"
+                      className="mt-1 accent-[var(--color-accent)] pointer-coarse:mt-3 pointer-coarse:size-5"
                     />
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-baseline gap-x-2">
@@ -78,7 +80,7 @@ export function AlgorithmList({
                       type="button"
                       aria-label={`Delete ${a.name}`}
                       onClick={() => remove(a)}
-                      className="px-1 text-muted hover:text-bad"
+                      className="px-1 text-muted hover:text-bad pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:text-lg"
                     >
                       ×
                     </button>

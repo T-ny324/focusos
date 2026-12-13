@@ -122,7 +122,7 @@ function ProjectForm({
         submit()
       }}
     >
-      <div className="grid grid-cols-[1fr_2fr] gap-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_2fr]">
         <Field label="Track">
           <Select
             value={trackKey}
@@ -151,7 +151,14 @@ function ProjectForm({
           placeholder="e.g. write the testbench for the baud generator"
         />
       </Field>
-      <Field label="Blockers" hint="optional · ⌘⏎ submits">
+      <Field
+        label="Blockers"
+        hint={
+          <>
+            optional<span className="pointer-coarse:hidden"> · ⌘⏎ submits</span>
+          </>
+        }
+      >
         <Textarea
           rows={2}
           value={blockers}

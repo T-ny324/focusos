@@ -30,15 +30,19 @@ export function PracticePage() {
 
   return (
     <div className="space-y-4">
-      <header className="flex items-end justify-between">
+      <header className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
         <div>
           <h1 className="text-xl font-semibold">Practice</h1>
           <p className="text-xs text-muted">
-            {formatDayKey(dayKey)} · <Kbd>q</Kbd> logs from any page
+            {formatDayKey(dayKey)}
+            <span className="pointer-coarse:hidden">
+              {' '}
+              · <Kbd>q</Kbd> logs from any page
+            </span>
           </p>
         </div>
         {counts ? (
-          <div className="flex gap-4 text-sm">
+          <div className="flex flex-wrap gap-x-4 gap-y-2 text-sm">
             <Stat label="Today" value={String(counts.total)} />
             {KINDS.map((k) => (
               <Stat key={k} label={KIND_LABELS[k]} value={String(counts.by_kind[k])} />

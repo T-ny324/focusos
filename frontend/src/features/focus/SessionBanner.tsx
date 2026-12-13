@@ -35,7 +35,7 @@ export function SessionBanner() {
   }
 
   return (
-    <div className="mb-4 flex items-center gap-3 rounded-lg border border-border bg-panel px-3 py-2 text-sm">
+    <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-border bg-panel px-3 py-2 text-sm">
       <StateBadge state={session.state} />
       <span
         className={`font-mono text-base tabular-nums ${overtime ? 'text-warn' : paused ? 'text-muted' : 'text-fg'}`}
@@ -45,7 +45,10 @@ export function SessionBanner() {
       <span className={`shrink-0 text-xs font-medium ${tierText(track?.tier)}`}>
         {track?.name ?? session.track_key}
       </span>
-      <span className="min-w-0 flex-1 truncate text-muted" title={session.intention}>
+      <span
+        className="order-last min-w-0 basis-full truncate text-muted sm:order-none sm:basis-0 sm:flex-1"
+        title={session.intention}
+      >
         {session.intention}
       </span>
       <Button onClick={toggle} disabled={busy} className="py-1">

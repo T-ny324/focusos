@@ -19,7 +19,7 @@ export function Button({
 }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; hotkey?: string }) {
   return (
     <button
-      className={`inline-flex items-center gap-2 rounded-md px-3 py-1.5 text-sm font-medium transition ${styles[variant]} ${className}`}
+      className={`inline-flex items-center justify-center gap-2 rounded-md px-3 py-1.5 text-sm font-medium transition pointer-coarse:min-h-11 ${styles[variant]} ${className}`}
       {...rest}
     >
       {children}

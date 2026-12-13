@@ -60,7 +60,7 @@ export function TodayPage() {
     <div className="space-y-4">
       {failed ? <p className="text-xs text-muted">Can't reach the server</p> : null}
 
-      <header className="flex items-end justify-between gap-4">
+      <header className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
         <div>
           <h1 className="text-xl font-semibold">
             {health.data ? formatDayKey(health.data.day_key) : DASH}
@@ -104,7 +104,7 @@ export function TodayPage() {
           extra={
             practice.data && practice.data.due_reviews > 0 ? (
               <Link to="/practice" className="text-xs text-accent hover:underline">
-                Review on Practice · g q, then r
+                Review on Practice<span className="pointer-coarse:hidden"> · g q, then r</span>
               </Link>
             ) : null
           }

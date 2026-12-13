@@ -168,11 +168,25 @@ function ReviewSession({ onClose }: { onClose: () => void }) {
               <MathText text={insight} />
             ) : (
               <p className="text-muted">
-                Recall the key insight, then press <Kbd>space</Kbd> to check.
+                Recall the key insight, then{' '}
+                <span className="pointer-coarse:hidden">
+                  press <Kbd>space</Kbd>
+                </span>
+                <span className="hidden pointer-coarse:inline">tap Show insight</span> to check.
               </p>
             )}
           </div>
 
+          {!shown ? (
+            <Button
+              className="hidden w-full justify-center pointer-coarse:flex"
+              hotkey="space"
+              disabled={busy}
+              onClick={() => setRevealedId(itemId ?? null)}
+            >
+              Show insight
+            </Button>
+          ) : null}
           <div className="flex flex-wrap items-center gap-2">
             {REVIEW_RESULTS.map((r) => (
               <Button
@@ -185,18 +199,29 @@ function ReviewSession({ onClose }: { onClose: () => void }) {
                 {RESULT_LABELS[r]}
               </Button>
             ))}
-            <span className="flex-1" />
+            <span className="hidden flex-1 sm:block" />
             <Button variant="ghost" hotkey="x" disabled={busy} onClick={drop}>
-              {dropArmedId === item.id ? 'Press x again to confirm' : 'I know this'}
+              {dropArmedId === item.id ? (
+                <>
+                  <span className="pointer-coarse:hidden">Press x again to confirm</span>
+                  <span className="hidden pointer-coarse:inline">Tap again to confirm</span>
+                </>
+              ) : (
+                'I know this'
+              )}
             </Button>
           </div>
           {dropArmedId === item.id ? (
-            <p className="text-xs text-warn">
+            <p className="text-xs text-warn pointer-coarse:hidden">
               Press <Kbd>x</Kbd> again to drop this from the queue
             </p>
           ) : null}
           <p className="text-xs text-muted">
-            Currently every {formatInterval(item.interval_days)} · <Kbd>enter</Kbd> = good
+            Currently every {formatInterval(item.interval_days)}
+            <span className="pointer-coarse:hidden">
+              {' '}
+              · <Kbd>enter</Kbd> = good
+            </span>
           </p>
         </div>
       )}

@@ -61,11 +61,11 @@ export function DayBlockCard({
     <li
       className={`py-2 ${isMuted(b) ? 'opacity-60' : ''} ${isCurrent ? 'border-l-2 border-accent pl-2' : ''}`}
     >
-      <div className="flex items-start gap-3">
-        <span className="w-24 shrink-0 pt-0.5 font-mono text-xs text-muted">
+      <div className="flex flex-wrap items-start gap-x-3 gap-y-1 sm:flex-nowrap">
+        <span className="order-1 w-24 shrink-0 pt-0.5 font-mono text-xs text-muted">
           {hhmm(b.start_time)}–{hhmm(b.end_time)}
         </span>
-        <div className="min-w-0 flex-1">
+        <div className="order-4 min-w-0 basis-full sm:order-2 sm:basis-0 sm:flex-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             {isCurrent ? (
               <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide text-accent">
@@ -78,7 +78,11 @@ export function DayBlockCard({
             {kind ? <span className={TAG}>{kind}</span> : null}
             {b.learning_track ? <span className={TAG}>{b.learning_track}</span> : null}
             {b.track_key ? (
-              <TrackBadge trackKey={b.track_key} tracks={tracks} className="shrink-0" />
+              <TrackBadge
+                trackKey={b.track_key}
+                tracks={tracks}
+                className="order-3 shrink-0 sm:order-4"
+              />
             ) : null}
             {b.optional ? <span className={`${TAG} italic`}>optional</span> : null}
             {b.priority === 1 ? (
@@ -128,10 +132,14 @@ export function DayBlockCard({
             <p className="mt-0.5 text-xs text-muted">before the work window</p>
           ) : null}
         </div>
-        <span className="w-16 shrink-0 pt-0.5 text-right font-mono text-xs text-muted">
+        <span className="order-2 ml-auto w-16 shrink-0 pt-0.5 text-right sm:order-3 sm:ml-0 font-mono text-xs text-muted">
           {minutesLabel(b)}
         </span>
-        <StatusPill status={b.status} skipReason={b.skip_reason} className="shrink-0" />
+        <StatusPill
+          status={b.status}
+          skipReason={b.skip_reason}
+          className="order-3 shrink-0 sm:order-4"
+        />
       </div>
       <div className="mt-1 flex flex-wrap items-center justify-end gap-1.5">
         {expandable ? (
@@ -195,7 +203,7 @@ export function DayBlockCard({
         {canMove(b) && b.status === 'planned' ? (
           <Link
             to="/planner"
-            className="rounded-md border border-border px-2 py-0.5 text-xs hover:bg-panel-2"
+            className="rounded-md border border-border px-2 py-0.5 text-xs hover:bg-panel-2 pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center pointer-coarse:px-3"
           >
             Edit
           </Link>

@@ -33,8 +33,13 @@ export function KeySegmented<T extends string>({
     if (next.value !== value) onChange(next.value)
   }
   return (
-    <div className="inline-flex" onKeyDown={onKeyDown}>
-      <Segmented options={options} value={value} onChange={onChange} className={className} />
+    <div className="inline-flex max-w-full" onKeyDown={onKeyDown}>
+      <Segmented
+        options={options}
+        value={value}
+        onChange={onChange}
+        className={`pointer-coarse:[&_button]:min-h-11 pointer-coarse:[&_button]:px-3 ${className ?? ''}`}
+      />
     </div>
   )
 }

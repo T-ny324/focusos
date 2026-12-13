@@ -164,7 +164,11 @@ function ShutdownForm({
             hotkeys={active}
           />
           <p className={`mt-1 text-xs ${attempted && ratingError ? 'text-bad' : 'text-muted'}`}>
-            {attempted && ratingError ? ratingError : 'press 1–5'}
+            {attempted && ratingError ? (
+              ratingError
+            ) : (
+              <span className="pointer-coarse:hidden">press 1–5</span>
+            )}
           </p>
         </div>
 
@@ -202,7 +206,7 @@ function ShutdownForm({
           />
         </Field>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <Button type="submit" variant="primary" hotkey="mod+enter" disabled={shutdown.isPending}>
             Finish the day
           </Button>
@@ -211,7 +215,7 @@ function ShutdownForm({
               Cancel
             </Button>
           ) : null}
-          <span className="text-xs text-muted">
+          <span className="text-xs text-muted pointer-coarse:hidden">
             <Kbd>enter</Kbd> next slot · writes a backup
           </span>
         </div>
@@ -233,7 +237,11 @@ function ShutdownDone({
     <Card
       title="Shutdown"
       action={
-        <button type="button" className="text-xs text-muted hover:text-fg" onClick={onEdit}>
+        <button
+          type="button"
+          className="text-xs text-muted hover:text-fg pointer-coarse:min-h-11 pointer-coarse:px-2"
+          onClick={onEdit}
+        >
           Edit
         </button>
       }

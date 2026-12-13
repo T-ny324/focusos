@@ -112,7 +112,15 @@ function LogForm({ item, onClose }: { item: CurriculumItemOut; onClose: () => vo
           />
         </Field>
       </div>
-      <Field label="Notes" hint="Appended to the item as a dated line · ⌘⏎ submits">
+      <Field
+        label="Notes"
+        hint={
+          <>
+            Appended to the item as a dated line
+            <span className="pointer-coarse:hidden"> · ⌘⏎ submits</span>
+          </>
+        }
+      >
         <Textarea
           rows={2}
           value={notes}

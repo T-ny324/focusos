@@ -77,7 +77,16 @@ export function HabitChecklist({
       ))}
       {items.length === 0 ? (
         <p className="text-sm text-muted">
-          No habits yet.{compact ? ' Add some on the Habits page.' : ' Press n to add one.'}
+          No habits yet.
+          {compact ? (
+            ' Add some on the Habits page.'
+          ) : (
+            <>
+              {' '}
+              <span className="pointer-coarse:hidden">Press n to add one.</span>
+              <span className="hidden pointer-coarse:inline">Add one below.</span>
+            </>
+          )}
         </p>
       ) : (
         <ul className={compact ? 'space-y-0.5' : 'space-y-1'}>
@@ -116,13 +125,13 @@ function HabitRow({
         role="checkbox"
         aria-checked={checked}
         onClick={onToggle}
-        className={`flex w-full items-center gap-2.5 rounded-md px-1.5 text-left text-sm transition hover:bg-panel-2 ${
+        className={`flex w-full items-center gap-2.5 rounded-md px-1.5 text-left text-sm transition hover:bg-panel-2 pointer-coarse:min-h-11 ${
           compact ? 'py-0.5' : 'py-1'
         }`}
       >
         <span
           aria-hidden="true"
-          className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-sm border text-[11px] leading-none ${
+          className={`flex h-4 w-4 shrink-0 pointer-coarse:h-6 pointer-coarse:w-6 pointer-coarse:text-sm items-center justify-center rounded-sm border text-[11px] leading-none ${
             checked ? 'border-ok bg-ok text-black' : 'border-border bg-panel-2'
           }`}
         >
@@ -159,7 +168,7 @@ function HabitRow({
             <Kbd>{`h ${slot}`}</Kbd>
           </span>
         ) : (
-          <span className="w-[2.6rem] shrink-0" />
+          <span className="w-[2.6rem] shrink-0 pointer-coarse:hidden" />
         )}
       </button>
     </li>

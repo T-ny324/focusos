@@ -60,7 +60,7 @@ function FinishForm({ session, onClose }: { session: SessionOut; onClose: () => 
     e?.preventDefault()
     if (finish.isPending) return
     if (rating === null) return setError('Rate your focus: 1 (scattered) to 5 (locked in)')
-    if (outcome === null) return setError('Pick an outcome: s done · p partial · a abandoned')
+    if (outcome === null) return setError('Pick an outcome: done, partial or abandoned')
     setError(null)
     const trimmed = notes.trim()
     const body: SessionFinish = {
@@ -114,7 +114,7 @@ function FinishForm({ session, onClose }: { session: SessionOut; onClose: () => 
         <span className="mb-1 block text-xs font-medium text-muted">Outcome</span>
         <Segmented options={OUTCOMES} value={outcome} onChange={setOutcome} />
       </div>
-      <div className="grid grid-cols-3 gap-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <Field label="Interruptions" hint="pre-filled from the distraction log">
           <Input
             type="number"
@@ -124,7 +124,7 @@ function FinishForm({ session, onClose }: { session: SessionOut; onClose: () => 
             onChange={(e) => setInterruptions(e.target.value)}
           />
         </Field>
-        <Field label="Notes" className="col-span-2">
+        <Field label="Notes" className="sm:col-span-2">
           <Textarea
             rows={2}
             value={notes}

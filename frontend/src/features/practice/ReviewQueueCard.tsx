@@ -11,7 +11,7 @@ export function ReviewQueueCard({ onReview }: { onReview: () => void }) {
         <p className="text-sm text-bad">Can't load the review queue.</p>
       ) : (
         <div className="flex flex-wrap items-end justify-between gap-4">
-          <div className="flex gap-6 text-sm">
+          <div className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
             <Num label="Due today" value={s?.due_today} />
             <Num label="Due tomorrow" value={s?.due_tomorrow} />
             <Num label="In queue" value={s?.total_items} />

@@ -79,7 +79,9 @@ export function TradingInterviewPanel({
         <span className="flex items-center gap-2">
           TradingInterview
           {track ? (
-            <span className="font-normal normal-case tracking-normal">· {track.name}</span>
+            <span className="hidden font-normal normal-case tracking-normal sm:inline">
+              · {track.name}
+            </span>
           ) : null}
         </span>
       }
@@ -90,13 +92,13 @@ export function TradingInterviewPanel({
               href={url}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-2 rounded-md border border-border px-3 py-1.5 text-sm font-medium text-fg transition hover:bg-panel-2"
+              className="inline-flex items-center gap-2 rounded-md border border-border px-3 py-1.5 text-sm font-medium text-fg transition hover:bg-panel-2 pointer-coarse:min-h-11"
             >
-              Open TradingInterview ↗<Kbd>o</Kbd>
+              Open<span className="hidden sm:inline"> TradingInterview</span> ↗<Kbd>o</Kbd>
             </a>
           ) : null}
           <Button hotkey="n" onClick={() => setAddOpen(true)} disabled={!track}>
-            Add module
+            Add<span className="hidden sm:inline"> module</span>
           </Button>
         </div>
       }
@@ -145,8 +147,17 @@ export function TradingInterviewPanel({
             'Loading modules…'
           ) : (
             <>
-              No modules yet. Press <Kbd>n</Kbd> to add the first course module, then log progress
-              with <Kbd>l</Kbd>.
+              No modules yet.{' '}
+              <span className="pointer-coarse:hidden">
+                Press <Kbd>n</Kbd> to
+              </span>
+              <span className="hidden pointer-coarse:inline">Tap Add to</span> add the first course
+              module, then log progress
+              <span className="pointer-coarse:hidden">
+                {' '}
+                with <Kbd>l</Kbd>
+              </span>
+              .
             </>
           )}
         </p>
@@ -165,11 +176,11 @@ export function TradingInterviewPanel({
                   setSelectedId(m.id)
                   setLogId(m.id)
                 }}
-                className={`grid cursor-default grid-cols-[1fr_9rem_6rem_6rem_auto] items-center gap-x-3 rounded-md border-l-2 px-2 py-1.5 text-sm ${
+                className={`flex cursor-default flex-wrap items-center gap-x-3 gap-y-1 rounded-md border-l-2 px-2 py-1.5 text-sm sm:grid sm:grid-cols-[1fr_9rem_6rem_6rem_auto] ${
                   isSelected ? 'border-accent bg-panel-2' : 'border-transparent hover:bg-panel-2/60'
                 }`}
               >
-                <div className="min-w-0">
+                <div className="min-w-0 basis-full sm:basis-auto">
                   <div className="flex items-center gap-2">
                     <span className="w-5 shrink-0 text-right font-mono text-[11px] text-muted">
                       {m.order}
@@ -183,7 +194,7 @@ export function TradingInterviewPanel({
                         target="_blank"
                         rel="noopener noreferrer"
                         onClick={(e) => e.stopPropagation()}
-                        className="shrink-0 text-xs text-muted hover:text-fg"
+                        className="shrink-0 text-xs text-muted hover:text-fg pointer-coarse:p-2"
                         title={m.url}
                       >
                         ↗
@@ -191,12 +202,15 @@ export function TradingInterviewPanel({
                     ) : null}
                   </div>
                   {note ? (
-                    <div className="truncate pl-7 text-xs text-muted" title={m.notes ?? undefined}>
+                    <div
+                      className="truncate pl-7 text-xs text-muted pointer-coarse:whitespace-normal"
+                      title={m.notes ?? undefined}
+                    >
                       {note}
                     </div>
                   ) : null}
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex w-32 items-center gap-2 sm:w-auto">
                   <Bar pct={m.progress_pct} tone={m.status === 'done' ? 'ok' : 'accent'} />
                   <span className="w-9 text-right font-mono text-xs text-muted">
                     {m.progress_pct}%
@@ -208,7 +222,7 @@ export function TradingInterviewPanel({
                 </span>
                 <StatusPill status={m.status} />
                 <Button
-                  className="px-2 py-0.5 text-xs"
+                  className="ml-auto px-2 py-0.5 text-xs sm:ml-0"
                   hotkey={isSelected ? 'l' : undefined}
                   onClick={(e) => {
                     e.stopPropagation()
@@ -224,7 +238,7 @@ export function TradingInterviewPanel({
         </ul>
       )}
       {modules.length > 0 ? (
-        <p className="mt-2 text-xs text-muted">
+        <p className="mt-2 text-xs text-muted pointer-coarse:hidden">
           <Kbd>j</Kbd> <Kbd>k</Kbd> select · <Kbd>l</Kbd> log progress
           {selected ? ` on “${selected.title}”` : ''}
         </p>

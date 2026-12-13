@@ -32,7 +32,7 @@ export function Segmented<T extends string>({
             role="radio"
             aria-checked={active}
             onClick={() => onChange(o.value)}
-            className={`flex items-center gap-1.5 px-2.5 py-1 text-sm transition ${
+            className={`flex items-center gap-1.5 px-2.5 py-1 text-sm transition pointer-coarse:min-h-11 pointer-coarse:px-3 ${
               active ? 'bg-panel-2 text-fg' : 'text-muted hover:text-fg'
             }`}
           >

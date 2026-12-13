@@ -41,35 +41,41 @@ export function ChessLog({
           : '—'}
       </p>
       {entries.isSuccess && entries.data.length === 0 ? (
-        <p className="text-sm text-muted">Nothing logged yet. Press c to log a game.</p>
+        <p className="text-sm text-muted">
+          Nothing logged yet. <span className="pointer-coarse:hidden">Press c to log a game.</span>
+        </p>
       ) : (
-        <table className="w-full text-sm">
-          <tbody className="divide-y divide-border">
-            {(entries.data ?? []).map((e) => (
-              <tr key={e.id}>
-                <td className="py-1 pr-2 text-xs text-muted tabular-nums">{e.day_key.slice(5)}</td>
-                <td className="py-1 pr-2">{e.kind}</td>
-                <td className="py-1 pr-2 text-muted">{detail(e)}</td>
-                <td className="py-1 pr-2 text-right font-mono text-xs tabular-nums text-muted">
-                  {e.rating ?? ''}
-                </td>
-                <td className="py-1 pr-2 text-right font-mono text-xs tabular-nums text-muted">
-                  {e.minutes > 0 ? `${e.minutes}m` : ''}
-                </td>
-                <td className="py-1 text-right">
-                  <button
-                    type="button"
-                    aria-label="Delete entry"
-                    onClick={() => remove(e)}
-                    className="px-1 text-muted hover:text-bad"
-                  >
-                    ×
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <tbody className="divide-y divide-border">
+              {(entries.data ?? []).map((e) => (
+                <tr key={e.id}>
+                  <td className="py-1 pr-2 text-xs text-muted tabular-nums">
+                    {e.day_key.slice(5)}
+                  </td>
+                  <td className="py-1 pr-2">{e.kind}</td>
+                  <td className="py-1 pr-2 text-muted">{detail(e)}</td>
+                  <td className="py-1 pr-2 text-right font-mono text-xs tabular-nums text-muted">
+                    {e.rating ?? ''}
+                  </td>
+                  <td className="py-1 pr-2 text-right font-mono text-xs tabular-nums text-muted">
+                    {e.minutes > 0 ? `${e.minutes}m` : ''}
+                  </td>
+                  <td className="py-1 text-right">
+                    <button
+                      type="button"
+                      aria-label="Delete entry"
+                      onClick={() => remove(e)}
+                      className="px-1 text-muted hover:text-bad pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:text-lg"
+                    >
+                      ×
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
       <ChessDialog open={logOpen} onClose={() => onLogOpenChange(false)} />
     </div>

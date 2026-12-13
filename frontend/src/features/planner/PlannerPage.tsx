@@ -139,9 +139,9 @@ export function PlannerPage() {
 
   return (
     <div className="space-y-4">
-      <header className="flex items-center gap-3">
+      <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <h1 className="text-lg font-semibold">Planner</h1>
-        <div className="ml-4 flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 sm:ml-4">
           <Button className="px-2 py-0.5" aria-label="Previous day" onClick={() => shift(-1)}>
             ◀
           </Button>
@@ -158,7 +158,7 @@ export function PlannerPage() {
             </Button>
           ) : null}
         </div>
-        <div className="ml-auto flex items-center gap-1.5">
+        <div className="flex w-full flex-wrap items-center gap-1.5 sm:ml-auto sm:w-auto">
           <Button
             className="px-2 py-0.5 text-xs"
             hotkey="c"
@@ -194,7 +194,17 @@ export function PlannerPage() {
           >
             Delete plan
           </Button>
-          <span className="ml-2 text-xs text-muted">
+          {nextBlock?.kind === 'review' ? (
+            <Button
+              className="px-2 py-0.5 text-xs"
+              hotkey="r"
+              onClick={() => setReviewing(true)}
+              title="Review due questions"
+            >
+              Review due
+            </Button>
+          ) : null}
+          <span className="ml-2 text-xs text-muted pointer-coarse:hidden">
             <Kbd>left</Kbd> <Kbd>right</Kbd> change day
           </span>
         </div>

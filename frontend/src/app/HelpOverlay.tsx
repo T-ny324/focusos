@@ -24,7 +24,7 @@ export function HelpOverlay() {
   }
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/60 p-8"
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/60 p-3 sm:p-8"
       onClick={() => setOpen(false)}
     >
       <div

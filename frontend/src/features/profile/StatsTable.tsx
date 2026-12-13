@@ -55,7 +55,7 @@ export function StatsTable({
                 aria-selected={selected}
                 onClick={() => onSelect(r.attribute_key)}
                 onKeyDown={(e) => onKey(e, r.attribute_key)}
-                className={`cursor-pointer border-b border-border/60 outline-none hover:bg-panel-2 focus-visible:bg-panel-2 focus-visible:ring-1 focus-visible:ring-accent ${
+                className={`cursor-pointer pointer-coarse:h-11 border-b border-border/60 outline-none hover:bg-panel-2 focus-visible:bg-panel-2 focus-visible:ring-1 focus-visible:ring-accent ${
                   selected ? 'bg-panel-2' : ''
                 }`}
               >
@@ -90,7 +90,10 @@ export function StatsTable({
                     {confidenceLabel(r.confidence)}
                   </span>
                 </td>
-                <td className="max-w-64 truncate py-1.5 text-xs text-muted" title={r.basis}>
+                <td
+                  className="min-w-48 py-1.5 text-xs text-muted sm:max-w-64 sm:truncate"
+                  title={r.basis}
+                >
                   {r.basis}
                 </td>
               </tr>

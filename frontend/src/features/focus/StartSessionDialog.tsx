@@ -158,8 +158,8 @@ function StartSessionForm({
 
   return (
     <form onSubmit={submit} className="space-y-3">
-      <div className="grid grid-cols-5 gap-3">
-        <Field label="Track" className="col-span-2">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-5">
+        <Field label="Track" className="sm:col-span-2">
           <Select
             value={trackKey}
             onChange={(e) => setTrackChoice(e.target.value)}
@@ -168,7 +168,7 @@ function StartSessionForm({
             disabled={tracks.isPending}
           />
         </Field>
-        <Field label="Intention — what exactly will you finish?" className="col-span-3">
+        <Field label="Intention — what exactly will you finish?" className="sm:col-span-3">
           {/* Raw input: the shared <Input> does not forward a ref, and `s` needs to focus this. */}
           <input
             ref={intentionRef}

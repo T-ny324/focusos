@@ -20,7 +20,7 @@ function ProviderCard() {
       {q.isError ? <p className="text-sm text-bad">Could not read provider status.</p> : null}
       {p ? (
         <div className="space-y-1 text-sm">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span
               className={`inline-block h-2 w-2 rounded-full ${p.available ? 'bg-ok' : p.provider === 'none' ? 'bg-muted' : 'bg-bad'}`}
               aria-hidden
@@ -112,23 +112,23 @@ function ProposalsCard() {
   )
   useHotkey('k', () => setSel((i) => Math.max(i - 1, 0)), 'Previous proposal', { group: 'Agents' })
 
+  const filterPicker = (
+    <Segmented
+      value={filter}
+      onChange={(f) => {
+        setFilter(f)
+        setSel(0)
+      }}
+      options={FILTERS.map((f) => {
+        const n = countOf(f)
+        return { value: f, label: n === null ? f : `${f} ${n}` }
+      })}
+    />
+  )
+
   return (
-    <Card
-      title="Proposals"
-      action={
-        <Segmented
-          value={filter}
-          onChange={(f) => {
-            setFilter(f)
-            setSel(0)
-          }}
-          options={FILTERS.map((f) => {
-            const n = countOf(f)
-            return { value: f, label: n === null ? f : `${f} ${n}` }
-          })}
-        />
-      }
-    >
+    <Card title="Proposals" action={<div className="hidden sm:block">{filterPicker}</div>}>
+      <div className="mb-3 overflow-x-auto sm:hidden">{filterPicker}</div>
       {list.isLoading ? <p className="text-sm text-muted">Loading…</p> : null}
       {!list.isLoading && items.length === 0 ? (
         <p className="text-sm text-muted">Nothing here.</p>
@@ -139,7 +139,7 @@ function ProposalsCard() {
         ))}
       </div>
       {proposed.length > 0 ? (
-        <p className="mt-2 text-xs text-muted">
+        <p className="mt-2 text-xs text-muted pointer-coarse:hidden">
           <kbd>a</kbd> accepts and <kbd>r</kbd> rejects the highlighted one (first by default);{' '}
           <kbd>j</kbd>/<kbd>k</kbd> move the highlight.
         </p>

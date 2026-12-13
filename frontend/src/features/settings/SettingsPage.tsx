@@ -87,7 +87,7 @@ export function SettingsPage() {
     <div className="space-y-4">
       <header className="flex items-baseline justify-between">
         <h1 className="text-lg font-semibold tracking-tight">Settings</h1>
-        <p className="text-xs text-muted">
+        <p className="text-xs text-muted pointer-coarse:hidden">
           Fields save on blur or <Kbd>enter</Kbd> · <Kbd>esc</Kbd> reverts
         </p>
       </header>
@@ -261,7 +261,7 @@ function PresetsCard({ p, save }: CardProps) {
           onCommit={(v) => setPreset('deepwork', 'break', v)}
         />
       </div>
-      <div className="mt-3 grid grid-cols-3 gap-3">
+      <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
         {TIERS.map((t) => (
           <Field key={t.key} label={`Default · ${t.label}`}>
             <Select
@@ -284,7 +284,7 @@ function TierWeightsCard({ p, save }: CardProps) {
   }
   return (
     <Card title="Tier weights">
-      <div className="grid grid-cols-3 gap-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         {TIERS.map((t) => (
           <NumberField
             key={t.key}
@@ -314,7 +314,7 @@ function MvdCard({ p, save }: CardProps) {
       title="Minimum viable day"
       action={<span className="text-xs text-muted">{mvdSummary(mvd)}</span>}
     >
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         {QUESTION_KINDS.map((kind) => (
           <NumberField
             key={kind}
@@ -374,7 +374,7 @@ function StatsCard({ p, save }: CardProps) {
         data', never 0. Between 3 and 10 must be active.
       </p>
       <Labelled label="Automatic snapshots">
-        <label className="flex items-center gap-2 text-sm">
+        <label className="flex items-center gap-2 text-sm pointer-coarse:min-h-11">
           <input
             type="checkbox"
             checked={p.stats_snapshot_on_tutor_session}

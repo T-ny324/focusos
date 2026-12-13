@@ -48,7 +48,12 @@ function SnapshotForm({ onClose }: { onClose: () => void }) {
           onChange={(e) => setLabel(e.target.value)}
         />
       </Field>
-      <Field label="Note (optional)" hint="Enter saves · shift+enter for a new line">
+      <Field
+        label="Note (optional)"
+        hint={
+          <span className="pointer-coarse:hidden">Enter saves · shift+enter for a new line</span>
+        }
+      >
         <Textarea
           rows={3}
           value={note}

@@ -41,7 +41,7 @@ export function CoveragePanel({
           {unscheduled.map((it) => {
             const overdue = overdueLabel(it)
             return (
-              <li key={it.attempt_id} className="flex items-center gap-2">
+              <li key={it.attempt_id} className="flex flex-wrap items-center gap-2">
                 <span className="shrink-0 text-muted">{it.track}</span>
                 <span className="min-w-0 flex-1 truncate">
                   {it.topic} · {it.item}
@@ -49,7 +49,7 @@ export function CoveragePanel({
                 <span className="shrink-0 font-mono text-muted">{it.next_due}</span>
                 {overdue ? <span className="shrink-0 text-warn">{overdue}</span> : null}
                 <Select
-                  className="w-44 shrink-0 py-0.5 text-xs"
+                  className="w-full shrink-0 py-0.5 text-xs sm:w-44"
                   aria-label={`Add ${it.item} to a block`}
                   disabled={busy || targets.length === 0}
                   options={targets}

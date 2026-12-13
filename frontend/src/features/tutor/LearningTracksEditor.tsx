@@ -101,6 +101,7 @@ function DraftForm({
           aria-label="Weight"
           title="Weight (share of overall progress, above 0)"
           type="number"
+          placeholder="Weight"
           min={0}
           step="any"
           value={draft.weight}
@@ -122,12 +123,14 @@ function DraftForm({
         />
       </div>
       {error ? <p className="text-xs text-bad">{error}</p> : null}
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <Button variant="primary" disabled={busy} onClick={onSave}>
           {saveLabel}
         </Button>
         {onCancel ? <Button onClick={onCancel}>Cancel</Button> : null}
-        <span className="self-center text-xs text-muted">Enter saves, Esc cancels</span>
+        <span className="self-center text-xs text-muted pointer-coarse:hidden">
+          Enter saves, Esc cancels
+        </span>
       </div>
     </div>
   )
@@ -191,7 +194,7 @@ function TopicRow({ topic, moveTargets }: { topic: TopicOut; moveTargets: Select
       ) : (
         <button
           type="button"
-          className="text-left hover:underline disabled:no-underline"
+          className="text-left hover:underline disabled:no-underline pointer-coarse:py-2"
           title="Rename"
           disabled={topic.archived}
           onClick={() => setEditing(true)}
@@ -199,7 +202,7 @@ function TopicRow({ topic, moveTargets }: { topic: TopicOut; moveTargets: Select
           {topic.name}
         </button>
       )}
-      <span className="ml-auto flex items-center gap-2">
+      <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
         {!topic.active ? (
           <Button
             disabled={restore.isPending || trackArchived}
@@ -279,7 +282,7 @@ function TopicsPanel({
       {track.status === 'active' ? (
         <Input
           aria-label={`Add topic to ${track.name}`}
-          placeholder="Add a topic, Enter to save"
+          placeholder="Add a topic"
           className="max-w-xs"
           value={name}
           disabled={create.isPending}
@@ -351,7 +354,7 @@ function TrackItem({
           <button
             type="button"
             aria-expanded={open}
-            className="text-sm font-medium hover:underline"
+            className="text-sm font-medium hover:underline pointer-coarse:py-2"
             onClick={() => setOpen((o) => !o)}
           >
             {open ? '▾' : '▸'} {track.name}
@@ -360,7 +363,7 @@ function TrackItem({
             weight {track.weight} · target L{track.target_level} · {track.topics_active} topics
             {track.plan_track_key ? ` · plan: ${track.plan_track_key}` : ''}
           </span>
-          <span className="ml-auto flex items-center gap-1">
+          <span className="ml-auto flex flex-wrap items-center justify-end gap-1">
             {!archived ? (
               <>
                 <Button
@@ -498,7 +501,7 @@ export function LearningTracksEditor() {
             type="button"
             aria-expanded={showArchived}
             onClick={() => setShowArchived((s) => !s)}
-            className="text-xs text-muted hover:text-fg"
+            className="text-xs text-muted hover:text-fg pointer-coarse:py-2"
           >
             {showArchived ? '▾' : '▸'} Archived ({archived.length})
           </button>

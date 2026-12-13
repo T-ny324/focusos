@@ -107,7 +107,7 @@ export function ProjectsSection({ tracks }: { tracks: Track[] }) {
         p.id === selectedId ? 'bg-panel-2' : 'hover:bg-panel-2/50'
       } ${p.status === 'done' ? 'opacity-60' : ''}`}
     >
-      <div className="flex items-baseline gap-2 text-sm">
+      <div className="flex flex-wrap items-baseline gap-x-2 text-sm">
         <span className="min-w-0 truncate font-medium">{p.name}</span>
         <ProjectStatusPill status={p.status} />
         <span className="ml-auto shrink-0 font-mono text-[11px] text-muted">
@@ -128,7 +128,7 @@ export function ProjectsSection({ tracks }: { tracks: Track[] }) {
           blocked: {p.blockers}
         </p>
       ) : null}
-      <div className="mt-1 flex items-center gap-1.5">
+      <div className="mt-1 flex flex-wrap items-center gap-1.5">
         <Button
           className="px-2 py-0.5 text-xs"
           disabled={p.status === 'done'}
@@ -155,7 +155,7 @@ export function ProjectsSection({ tracks }: { tracks: Track[] }) {
             <button
               key={s}
               type="button"
-              className="px-1 text-xs text-muted hover:text-fg"
+              className="px-1 text-xs text-muted hover:text-fg pointer-coarse:px-2 pointer-coarse:py-2.5"
               onClick={(e) => {
                 e.stopPropagation()
                 setStatus(p, s)
@@ -168,7 +168,7 @@ export function ProjectsSection({ tracks }: { tracks: Track[] }) {
           type="button"
           aria-label={`Delete ${p.name}`}
           title="Delete"
-          className="ml-auto px-1 text-muted hover:text-bad"
+          className="ml-auto px-1 text-muted hover:text-bad pointer-coarse:px-3 pointer-coarse:py-2"
           onClick={(e) => {
             e.stopPropagation()
             del(p)
@@ -187,12 +187,12 @@ export function ProjectsSection({ tracks }: { tracks: Track[] }) {
         <Button className="px-2 py-0.5 text-xs" hotkey="p" onClick={() => setAddOpen(true)}>
           New project
         </Button>
-        <label className="ml-auto flex items-center gap-1.5 text-xs text-muted">
+        <label className="ml-auto flex items-center gap-1.5 text-xs text-muted pointer-coarse:py-2">
           <input
             type="checkbox"
             checked={showDone}
             onChange={(e) => setShowDone(e.target.checked)}
-            className="h-3.5 w-3.5 accent-[var(--color-accent)]"
+            className="h-3.5 w-3.5 accent-[var(--color-accent)] pointer-coarse:h-5 pointer-coarse:w-5"
           />
           show done
         </label>

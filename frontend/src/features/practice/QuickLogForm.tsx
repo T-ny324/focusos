@@ -212,7 +212,9 @@ export function QuickLogForm({ onLogged, autoFocus = true, editing }: QuickLogFo
     }
     if (form.outcome === null) {
       setError(
-        `Pick an outcome: ${altLabel('s')} solved · ${altLabel('f')} failed · ${altLabel('h')} hint`,
+        window.matchMedia('(pointer: coarse)').matches
+          ? 'Pick an outcome: solved, failed or hint.'
+          : `Pick an outcome: ${altLabel('s')} solved · ${altLabel('f')} failed · ${altLabel('h')} hint`,
       )
       return
     }
@@ -324,7 +326,7 @@ export function QuickLogForm({ onLogged, autoFocus = true, editing }: QuickLogFo
             onChange={(k) => patch({ kind: k })}
           />
         </Labelled>
-        <Field label="Source" className="w-44">
+        <Field label="Source" className="w-full sm:w-44">
           <input
             ref={sourceRef}
             list={sourceListId}
@@ -340,7 +342,7 @@ export function QuickLogForm({ onLogged, autoFocus = true, editing }: QuickLogFo
             ))}
           </datalist>
         </Field>
-        <Field label="Title" className="min-w-[14rem] flex-1">
+        <Field label="Title" className="w-full flex-1 sm:w-auto sm:min-w-[14rem]">
           <input
             ref={titleRef}
             autoFocus={autoFocus}
@@ -358,7 +360,10 @@ export function QuickLogForm({ onLogged, autoFocus = true, editing }: QuickLogFo
 
       <div>
         <label htmlFor={topicsId} className="mb-1 block text-xs font-medium text-muted">
-          Topics <span className="font-normal">· Enter or comma adds · Tab accepts the first</span>
+          Topics{' '}
+          <span className="font-normal pointer-coarse:hidden">
+            · Enter or comma adds · Tab accepts the first
+          </span>
         </label>
         <TagInput
           id={topicsId}
@@ -411,7 +416,10 @@ export function QuickLogForm({ onLogged, autoFocus = true, editing }: QuickLogFo
         hint={
           <>
             Key insight / what I missed · {'$x$'} or {'$$…$$'} renders as maths, {'`code`'} as code
-            · <Kbd>mod enter</Kbd> logs from here
+            <span className="pointer-coarse:hidden">
+              {' '}
+              · <Kbd>mod enter</Kbd> logs from here
+            </span>
           </>
         }
       >
@@ -430,14 +438,14 @@ export function QuickLogForm({ onLogged, autoFocus = true, editing }: QuickLogFo
         ) : null}
       </Field>
 
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3">
         <Button type="submit" variant="primary" hotkey="↵" disabled={pending || form.kind === null}>
           {editing ? 'Save' : 'Log'}
         </Button>
         {error ? (
           <span className="text-xs text-bad">{error}</span>
         ) : (
-          <span className="text-xs text-muted">
+          <span className="text-xs text-muted pointer-coarse:hidden">
             Enter logs from any field · outcome {altLabel('s')} / {altLabel('f')} / {altLabel('h')}
             {editing ? ' · keeps the original time' : ''}
           </span>

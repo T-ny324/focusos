@@ -111,6 +111,25 @@ export function ApplicationsPage() {
       )
     : null
 
+  // Touch alternative to the keyboard shortcuts; shown on any device with a touch screen.
+  const actionBar = selected ? (
+    <div
+      className="mt-2 hidden flex-wrap items-center gap-2 any-pointer-coarse:flex"
+      onClick={(e) => e.stopPropagation()}
+    >
+      <Button onClick={openEdit}>Edit</Button>
+      <Button onClick={() => shift('prev')} disabled={update.isPending} aria-label="Previous stage">
+        ← Stage
+      </Button>
+      <Button onClick={() => shift('next')} disabled={update.isPending} aria-label="Next stage">
+        Stage →
+      </Button>
+      <Button variant="danger" className="ml-auto" onClick={() => setConfirmDelete(true)}>
+        Delete
+      </Button>
+    </div>
+  ) : null
+
   return (
     <div className="space-y-4">
       <header className="flex flex-wrap items-center justify-between gap-3">
@@ -164,89 +183,150 @@ export function ApplicationsPage() {
             {filter === 'active' || filter === 'all'
               ? 'No applications yet. '
               : `Nothing in ${STAGE_LABELS[filter]}. `}
-            <Kbd>n</Kbd> adds one.
+            <span className="pointer-coarse:hidden">
+              <Kbd>n</Kbd> adds one.
+            </span>
+            <span className="hidden pointer-coarse:inline">Tap New to add one.</span>
           </p>
         ) : (
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="text-left text-[11px] uppercase tracking-wider text-muted">
-                <th className="pr-2 pb-1.5 font-medium">Pri</th>
-                <th className="pr-2 pb-1.5 font-medium">Company</th>
-                <th className="pr-2 pb-1.5 font-medium">Role</th>
-                <th className="pr-2 pb-1.5 font-medium">Type</th>
-                <th className="pr-2 pb-1.5 font-medium">Stage</th>
-                <th className="pr-2 pb-1.5 font-medium">Next action</th>
-                <th className="pr-2 pb-1.5 font-medium">Deadline</th>
-                <th className="pb-1.5 font-medium">Updated</th>
-              </tr>
-            </thead>
-            <tbody>
+          <>
+            <ul className="-mx-1 sm:hidden">
               {rows.map((a) => {
                 const d = deadlineLabel(a.deadline, today, a.stage)
                 const isSel = a.id === selectedId
                 return (
-                  <tr
+                  <li
                     key={a.id}
-                    ref={(el) => {
-                      if (isSel) el?.scrollIntoView({ block: 'nearest' })
-                    }}
-                    onClick={() => setSelectedId(a.id)}
-                    onDoubleClick={() => {
-                      setSelectedId(a.id)
-                      setDialog('edit')
-                    }}
                     aria-selected={isSel}
-                    className={`cursor-pointer border-t border-border align-top hover:bg-panel-2 ${
+                    onClick={() => setSelectedId(a.id)}
+                    className={`cursor-pointer border-t border-border px-2 py-2 first:border-t-0 ${
                       isSel ? 'bg-panel-2 outline outline-1 -outline-offset-1 outline-accent' : ''
                     }`}
                   >
-                    <td className="py-1.5 pr-2 font-mono text-xs text-muted">
-                      {PRIORITY_MARKS[a.priority] ?? a.priority}
-                    </td>
-                    <td className="py-1.5 pr-2 font-medium">
-                      {a.url ? (
-                        <a
-                          href={a.url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="hover:text-accent"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          {a.company}
-                        </a>
-                      ) : (
-                        a.company
-                      )}
-                    </td>
-                    <td className="py-1.5 pr-2">{a.role}</td>
-                    <td className="py-1.5 pr-2 text-xs text-muted">
-                      {ROLE_TYPE_LABELS[a.role_type]}
-                    </td>
-                    <td className="py-1.5 pr-2">
+                    <div className="flex items-baseline gap-2 text-sm">
+                      <span className="font-mono text-xs text-muted">
+                        {PRIORITY_MARKS[a.priority] ?? a.priority}
+                      </span>
+                      <span className="min-w-0 truncate font-medium">{a.company}</span>
                       <span
-                        className={`rounded border px-1.5 py-0.5 text-xs ${STAGE_CLASS[a.stage]}`}
+                        className={`ml-auto shrink-0 rounded border px-1.5 py-0.5 text-xs ${STAGE_CLASS[a.stage]}`}
                       >
                         {STAGE_LABELS[a.stage]}
                       </span>
-                    </td>
-                    <td className="max-w-[18rem] truncate py-1.5 pr-2" title={a.next_action ?? ''}>
-                      {a.next_action ?? <span className="text-muted">—</span>}
-                    </td>
-                    <td className={`py-1.5 pr-2 whitespace-nowrap ${deadlineClass(d)}`}>
-                      {d.text}
-                    </td>
-                    <td className="py-1.5 text-xs whitespace-nowrap text-muted">
+                    </div>
+                    <p className="text-sm">{a.role}</p>
+                    <p className="text-xs text-muted">
+                      {ROLE_TYPE_LABELS[a.role_type]} ·{' '}
+                      <span className={deadlineClass(d)}>{d.text}</span> ·{' '}
                       {updatedLabel(a.updated_at)}
-                    </td>
-                  </tr>
+                    </p>
+                    {a.next_action ? <p className="mt-0.5 text-sm">{a.next_action}</p> : null}
+                    {a.url ? (
+                      <a
+                        href={a.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-xs text-accent"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        open posting ↗
+                      </a>
+                    ) : null}
+                    {isSel ? actionBar : null}
+                  </li>
                 )
               })}
-            </tbody>
-          </table>
+            </ul>
+            <div className="overflow-x-auto max-sm:hidden">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="text-left text-[11px] uppercase tracking-wider text-muted">
+                    <th className="pr-2 pb-1.5 font-medium">Pri</th>
+                    <th className="pr-2 pb-1.5 font-medium">Company</th>
+                    <th className="pr-2 pb-1.5 font-medium">Role</th>
+                    <th className="pr-2 pb-1.5 font-medium">Type</th>
+                    <th className="pr-2 pb-1.5 font-medium">Stage</th>
+                    <th className="pr-2 pb-1.5 font-medium">Next action</th>
+                    <th className="pr-2 pb-1.5 font-medium">Deadline</th>
+                    <th className="pb-1.5 font-medium">Updated</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((a) => {
+                    const d = deadlineLabel(a.deadline, today, a.stage)
+                    const isSel = a.id === selectedId
+                    return (
+                      <tr
+                        key={a.id}
+                        ref={(el) => {
+                          if (isSel) el?.scrollIntoView({ block: 'nearest' })
+                        }}
+                        onClick={() => setSelectedId(a.id)}
+                        onDoubleClick={() => {
+                          setSelectedId(a.id)
+                          setDialog('edit')
+                        }}
+                        aria-selected={isSel}
+                        className={`cursor-pointer border-t border-border align-top hover:bg-panel-2 ${
+                          isSel
+                            ? 'bg-panel-2 outline outline-1 -outline-offset-1 outline-accent'
+                            : ''
+                        }`}
+                      >
+                        <td className="py-1.5 pr-2 font-mono text-xs text-muted">
+                          {PRIORITY_MARKS[a.priority] ?? a.priority}
+                        </td>
+                        <td className="py-1.5 pr-2 font-medium">
+                          {a.url ? (
+                            <a
+                              href={a.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="hover:text-accent"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              {a.company}
+                            </a>
+                          ) : (
+                            a.company
+                          )}
+                        </td>
+                        <td className="py-1.5 pr-2">{a.role}</td>
+                        <td className="py-1.5 pr-2 text-xs text-muted">
+                          {ROLE_TYPE_LABELS[a.role_type]}
+                        </td>
+                        <td className="py-1.5 pr-2">
+                          <span
+                            className={`rounded border px-1.5 py-0.5 text-xs ${STAGE_CLASS[a.stage]}`}
+                          >
+                            {STAGE_LABELS[a.stage]}
+                          </span>
+                        </td>
+                        <td
+                          className="max-w-[18rem] truncate py-1.5 pr-2"
+                          title={a.next_action ?? ''}
+                        >
+                          {a.next_action ?? <span className="text-muted">—</span>}
+                        </td>
+                        <td className={`py-1.5 pr-2 whitespace-nowrap ${deadlineClass(d)}`}>
+                          {d.text}
+                        </td>
+                        <td className="py-1.5 text-xs whitespace-nowrap text-muted">
+                          {updatedLabel(a.updated_at)}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </Card>
 
-      <p className="text-xs text-muted">
+      {selected ? <div className="max-sm:hidden">{actionBar}</div> : null}
+
+      <p className="text-xs text-muted pointer-coarse:hidden">
         <Kbd>↑</Kbd> <Kbd>↓</Kbd> select · <Kbd>e</Kbd> edit · <Kbd>[</Kbd> <Kbd>]</Kbd> stage ·{' '}
         <Kbd>x</Kbd> delete · <Kbd>n</Kbd> new
       </p>

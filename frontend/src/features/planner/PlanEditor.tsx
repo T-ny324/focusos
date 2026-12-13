@@ -38,7 +38,8 @@ const PRESET_OPTIONS: SelectOption[] = [
 ]
 
 const GRID =
-  'grid grid-cols-[6.5rem_6.5rem_12rem_minmax(14rem,1fr)_9rem_6rem_8rem_8.5rem_2rem] items-center gap-2'
+  'grid grid-cols-2 gap-2 md:grid-cols-[6.5rem_6.5rem_12rem_minmax(14rem,1fr)_9rem_6rem_8rem_8.5rem_2rem] md:items-center'
+const FIELD_LABEL = 'mb-0.5 block text-xs text-muted md:hidden'
 
 function toHM(minutes: number): string {
   const m = Math.max(0, Math.min(23 * 60 + 59, minutes))
@@ -215,7 +216,7 @@ export function PlanEditor({ dayKey, plan, tracks, windowStart, presets }: PlanE
               .map((s) => `${counts[s]} ${s}`)
               .join(' · ') || 'no blocks'}
           </div>
-          <div className="ml-auto flex items-center gap-3">
+          <div className="flex items-center gap-3 sm:ml-auto">
             {dirty ? <span className="text-xs text-warn">● Unsaved changes</span> : null}
             <Button variant="primary" hotkey="mod+s" disabled={save.isPending} onClick={submit}>
               {save.isPending ? 'Saving…' : 'Save'}
@@ -243,8 +244,8 @@ export function PlanEditor({ dayKey, plan, tracks, windowStart, presets }: PlanE
         }
       >
         <div className="overflow-x-auto" onKeyDown={onKeyDown}>
-          <div className="min-w-[62rem]">
-            <div className={`${GRID} mb-1 text-xs text-muted`}>
+          <div className="md:min-w-[62rem]">
+            <div className={`${GRID} mb-1 hidden text-xs text-muted md:grid`}>
               <span>Start</span>
               <span>End</span>
               <span>Track</span>
@@ -257,7 +258,10 @@ export function PlanEditor({ dayKey, plan, tracks, windowStart, presets }: PlanE
             </div>
             {rows.length === 0 ? (
               <p className="py-4 text-sm text-muted">
-                No blocks. Press <Kbd>n</Kbd> to add the first one.
+                No blocks.{' '}
+                <span className="pointer-coarse:hidden">
+                  Press <Kbd>n</Kbd> to add the first one.
+                </span>
               </p>
             ) : null}
             {rows.map((r, i) => {
@@ -266,28 +270,38 @@ export function PlanEditor({ dayKey, plan, tracks, windowStart, presets }: PlanE
               return (
                 <div key={r.key} data-row={r.key} className="border-t border-border py-1.5">
                   <div className={GRID}>
+                    <label className="block">
+                      <span className={FIELD_LABEL}>Start</span>
+                      <Input
+                        type="time"
+                        value={r.start}
+                        disabled={!editable}
+                        aria-label={`Row ${i + 1} start`}
+                        onChange={(e) => patch(r.key, { start: e.target.value })}
+                      />
+                    </label>
+                    <label className="block">
+                      <span className={FIELD_LABEL}>End</span>
+                      <Input
+                        type="time"
+                        value={r.end}
+                        disabled={!editable}
+                        aria-label={`Row ${i + 1} end`}
+                        onChange={(e) => patch(r.key, { end: e.target.value })}
+                      />
+                    </label>
+                    <label className="col-span-2 block md:col-span-1">
+                      <span className={FIELD_LABEL}>Track</span>
+                      <Select
+                        options={trackOptions}
+                        value={r.track_key}
+                        disabled={!editable}
+                        aria-label={`Row ${i + 1} track`}
+                        onChange={(e) => patch(r.key, { track_key: e.target.value })}
+                      />
+                    </label>
                     <Input
-                      type="time"
-                      value={r.start}
-                      disabled={!editable}
-                      aria-label={`Row ${i + 1} start`}
-                      onChange={(e) => patch(r.key, { start: e.target.value })}
-                    />
-                    <Input
-                      type="time"
-                      value={r.end}
-                      disabled={!editable}
-                      aria-label={`Row ${i + 1} end`}
-                      onChange={(e) => patch(r.key, { end: e.target.value })}
-                    />
-                    <Select
-                      options={trackOptions}
-                      value={r.track_key}
-                      disabled={!editable}
-                      aria-label={`Row ${i + 1} track`}
-                      onChange={(e) => patch(r.key, { track_key: e.target.value })}
-                    />
-                    <Input
+                      className="col-span-2 md:col-span-1"
                       data-field="action"
                       value={r.action}
                       maxLength={300}
@@ -296,6 +310,7 @@ export function PlanEditor({ dayKey, plan, tracks, windowStart, presets }: PlanE
                       onChange={(e) => patch(r.key, { action: e.target.value })}
                     />
                     <Input
+                      className="col-span-2 md:col-span-1"
                       value={r.place}
                       maxLength={80}
                       placeholder="where"
@@ -303,6 +318,7 @@ export function PlanEditor({ dayKey, plan, tracks, windowStart, presets }: PlanE
                       onChange={(e) => patch(r.key, { place: e.target.value })}
                     />
                     <span className="flex flex-col gap-0.5">
+                      <span className={FIELD_LABEL}>Kind</span>
                       <Select
                         options={KIND_OPTIONS}
                         value={r.kind}
@@ -315,13 +331,18 @@ export function PlanEditor({ dayKey, plan, tracks, windowStart, presets }: PlanE
                         </span>
                       ) : null}
                     </span>
-                    <Select
-                      options={PRESET_OPTIONS}
-                      value={r.preset}
-                      aria-label={`Row ${i + 1} preset`}
-                      onChange={(e) => patch(r.key, { preset: e.target.value as PresetKind | '' })}
-                    />
-                    <span className="flex flex-col items-start gap-0.5">
+                    <label className="block">
+                      <span className={FIELD_LABEL}>Preset</span>
+                      <Select
+                        options={PRESET_OPTIONS}
+                        value={r.preset}
+                        aria-label={`Row ${i + 1} preset`}
+                        onChange={(e) =>
+                          patch(r.key, { preset: e.target.value as PresetKind | '' })
+                        }
+                      />
+                    </label>
+                    <span className="flex flex-col items-start justify-center gap-0.5">
                       <StatusPill status={r.status} skipReason={r.skip_reason} />
                       {r.actual_minutes !== null ? (
                         <span className="font-mono text-xs text-muted">
@@ -338,22 +359,23 @@ export function PlanEditor({ dayKey, plan, tracks, windowStart, presets }: PlanE
                           ? 'Delete block'
                           : 'Skipped, started and finished blocks stay on record'
                       }
-                      className="rounded px-1 text-lg leading-none text-muted hover:text-bad disabled:opacity-30 disabled:hover:text-muted"
+                      className="rounded border border-border px-2 text-sm text-muted hover:text-bad disabled:opacity-30 disabled:hover:text-muted pointer-coarse:min-h-11 md:border-0 md:px-1 md:text-lg md:leading-none"
                       onClick={() => setRows((cur) => cur.filter((x) => x.key !== r.key))}
                     >
-                      ×
+                      <span className="md:hidden">Delete</span>
+                      <span className="hidden md:inline">×</span>
                     </button>
                   </div>
                   <div className="mt-1 flex items-center gap-3 pl-1">
                     <Input
-                      className="flex-1"
+                      className="min-w-0 flex-1"
                       value={r.notes}
                       maxLength={4000}
                       placeholder="notes / details"
                       aria-label={`Row ${i + 1} notes`}
                       onChange={(e) => patch(r.key, { notes: e.target.value })}
                     />
-                    <label className="flex shrink-0 items-center gap-1.5 text-xs text-muted">
+                    <label className="flex shrink-0 items-center gap-1.5 text-xs text-muted pointer-coarse:min-h-11">
                       <input
                         type="checkbox"
                         checked={r.optional}

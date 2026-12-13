@@ -177,7 +177,7 @@ function MorningPlanForm({
             placeholders={['The one thing that must happen', 'Second', 'Third']}
           />
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span className="w-12 text-xs font-medium text-muted">Energy</span>
           <RatingPicker
             value={energy}
@@ -189,14 +189,14 @@ function MorningPlanForm({
           {energy !== null ? (
             <button
               type="button"
-              className="text-xs text-muted hover:text-fg"
+              className="text-xs text-muted hover:text-fg pointer-coarse:min-h-11 pointer-coarse:px-2"
               onClick={() => setEnergy(null)}
             >
               clear
             </button>
           ) : null}
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <Button type="submit" variant="primary" hotkey="mod+enter" disabled={morning.isPending}>
             Save plan
           </Button>
@@ -205,7 +205,7 @@ function MorningPlanForm({
               Cancel
             </Button>
           ) : null}
-          <span className="text-xs text-muted">
+          <span className="text-xs text-muted pointer-coarse:hidden">
             <Kbd>enter</Kbd> next slot · third <Kbd>enter</Kbd> saves
           </span>
         </div>
@@ -229,7 +229,11 @@ function MorningPlanDone({
     <Card
       title="Morning plan"
       action={
-        <button type="button" className="text-xs text-muted hover:text-fg" onClick={onEdit}>
+        <button
+          type="button"
+          className="text-xs text-muted hover:text-fg pointer-coarse:min-h-11 pointer-coarse:px-2"
+          onClick={onEdit}
+        >
           Edit
         </button>
       }

@@ -112,7 +112,7 @@ export function RunningSession({ session }: { session: SessionOut }) {
       <Card>
         <div className="flex flex-col items-center py-4">
           <div
-            className={`font-mono text-[6rem] leading-none tabular-nums ${timerClass}`}
+            className={`font-mono text-[3.75rem] leading-none sm:text-[6rem] tabular-nums ${timerClass}`}
             aria-live="off"
           >
             {label}
@@ -120,7 +120,7 @@ export function RunningSession({ session }: { session: SessionOut }) {
           <p className="mt-3 text-xs text-muted">{subline}</p>
           {done !== null ? (
             <div
-              className={`mt-4 h-1 w-72 overflow-hidden rounded-full ${currentPhase === 'overtime' ? 'bg-warn/20' : 'bg-accent/20'}`}
+              className={`mt-4 h-1 w-full max-w-72 overflow-hidden rounded-full ${currentPhase === 'overtime' ? 'bg-warn/20' : 'bg-accent/20'}`}
               role="meter"
               aria-valuemin={0}
               aria-valuemax={1}
@@ -134,7 +134,7 @@ export function RunningSession({ session }: { session: SessionOut }) {
             </div>
           ) : null}
         </div>
-        <div className="mt-2 flex justify-center gap-2">
+        <div className="mt-2 flex flex-wrap justify-center gap-2">
           <Button onClick={toggle} disabled={busy} hotkey="space">
             {paused ? 'Resume' : 'Pause'}
           </Button>
@@ -147,10 +147,10 @@ export function RunningSession({ session }: { session: SessionOut }) {
         </div>
       </Card>
 
-      <div className="grid grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <Card
           title="Distractions"
-          className="col-span-2"
+          className="sm:col-span-2"
           action={
             session.distractions.length ? (
               <span className="text-xs text-muted">{session.distractions.length}</span>
@@ -159,7 +159,12 @@ export function RunningSession({ session }: { session: SessionOut }) {
         >
           {distractions.length === 0 ? (
             <p className="text-sm text-muted">
-              None logged. Press <kbd>d</kbd> the moment you notice one; the timer keeps going.
+              None logged.{' '}
+              <span className="pointer-coarse:hidden">
+                Press <kbd>d</kbd>
+              </span>
+              <span className="hidden pointer-coarse:inline">Tap Distraction</span> the moment you
+              notice one; the timer keeps going.
             </p>
           ) : (
             <ul className="space-y-1 text-sm">
@@ -250,8 +255,9 @@ function IntentionEditor({
       <button
         type="button"
         onClick={onStart}
-        className="mt-1 block max-w-full truncate text-left text-xl font-semibold hover:text-accent"
+        className="mt-1 block max-w-full truncate text-left text-xl pointer-coarse:min-h-11 font-semibold hover:text-accent"
         title="Click or press e to edit"
+        aria-label={`Edit intention: ${value}`}
       >
         {value}
       </button>

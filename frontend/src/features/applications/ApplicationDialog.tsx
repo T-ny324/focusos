@@ -62,7 +62,7 @@ function ApplicationFormBody({
   return (
     <>
       <form id={FORM_ID} onSubmit={submit} className="space-y-3">
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field label="Company">
             <Input
               autoFocus
@@ -131,7 +131,10 @@ function ApplicationFormBody({
         <Field label="URL">
           <Input value={form.url} onChange={(e) => set('url', e.target.value)} />
         </Field>
-        <Field label="Notes" hint="⌘/Ctrl+Enter saves">
+        <Field
+          label="Notes"
+          hint={<span className="pointer-coarse:hidden">⌘/Ctrl+Enter saves</span>}
+        >
           <Textarea
             value={form.notes}
             onChange={(e) => set('notes', e.target.value)}

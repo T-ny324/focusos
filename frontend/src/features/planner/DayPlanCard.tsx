@@ -131,7 +131,7 @@ export function DayPlanCard() {
       )}
       <Input
         type="date"
-        className="w-36 py-0.5 text-xs"
+        className="w-36 py-0.5 text-xs pointer-coarse:py-2"
         aria-label="Pick a day"
         value={dayKey}
         onChange={(e) =>
@@ -141,8 +141,11 @@ export function DayPlanCard() {
     </div>
   )
   const edit = (
-    <Link to="/planner" className="text-xs text-accent hover:underline">
-      Edit plan · g p
+    <Link
+      to="/planner"
+      className="shrink-0 whitespace-nowrap text-xs text-accent hover:underline pointer-coarse:py-3 pointer-coarse:pl-2"
+    >
+      Edit plan<span className="pointer-coarse:hidden"> · g p</span>
     </Link>
   )
 
@@ -203,7 +206,7 @@ export function DayPlanCard() {
           </p>
         </div>
         {carryTo ? (
-          <div className="mb-2 flex items-center justify-between gap-3 rounded-md border border-warn/50 px-3 py-2 text-sm">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-warn/50 px-3 py-2 text-sm">
             <span className="text-warn">
               {v.is_today ? 'The day is over and work remains.' : 'Unfinished work remains.'}
             </span>
@@ -219,7 +222,7 @@ export function DayPlanCard() {
           </div>
         ) : null}
         {leftoverYesterday > 0 ? (
-          <div className="mb-2 flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2 text-sm">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-sm">
             <span className="text-muted">
               Yesterday has {leftoverYesterday} unfinished block{leftoverYesterday === 1 ? '' : 's'}
               .

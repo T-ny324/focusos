@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { Kbd, useToast } from '@/components/ui'
+import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react'
+import { Button, Kbd, useToast } from '@/components/ui'
 import { useHotkey } from '@/lib/hotkeys'
 import {
   DEFAULT_EVENT,
@@ -38,6 +38,8 @@ export function CubeTimer({ active }: { active: boolean }) {
 
   const [timer, setTimer] = useState<TimerState>(initialTimer)
   const timerRef = useRef<TimerState>(initialTimer)
+  /** The touch-pad finger currently holding the timer (see padDown), or null. */
+  const holdingPointer = useRef<number | null>(null)
   const [now, setNow] = useState(() => performance.now())
   const [scramble, setScramble] = useState(() => generateScramble())
   const scrambleRef = useRef(scramble)
@@ -99,6 +101,8 @@ export function CubeTimer({ active }: { active: boolean }) {
     }
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.key !== ' ') return
+      // A finger on the touch pad owns this hold; its release starts the timer, not the key's.
+      if (holdingPointer.current !== null) return
       const phase = timerRef.current.phase
       if (phase === 'holding' || phase === 'ready') {
         e.preventDefault()
@@ -164,6 +168,33 @@ export function CubeTimer({ active }: { active: boolean }) {
     })
   }
 
+  // Touch pad: same state machine as space. Press = keydown (arms), release = keyup (starts),
+  // press while running = stop. The release that follows a stop is ignored by the reducer.
+  function padDown(e: PointerEvent<HTMLDivElement>) {
+    if (!active || e.button > 0) return
+    e.preventDefault()
+    const phase = timerRef.current.phase
+    if (phase === 'running') {
+      stopAndLog(performance.now())
+    } else if (phase === 'idle' || phase === 'stopped') {
+      holdingPointer.current = e.pointerId
+      e.currentTarget.setPointerCapture(e.pointerId)
+      send({ type: 'keydown', at: performance.now() })
+    }
+  }
+  function padUp(e: PointerEvent<HTMLDivElement>) {
+    if (holdingPointer.current !== e.pointerId) return
+    holdingPointer.current = null
+    const phase = timerRef.current.phase
+    if (phase === 'holding' || phase === 'ready') send({ type: 'keyup', at: performance.now() })
+  }
+  function padCancel(e: PointerEvent<HTMLDivElement>) {
+    if (holdingPointer.current !== e.pointerId) return
+    holdingPointer.current = null
+    const phase = timerRef.current.phase
+    if (phase === 'holding' || phase === 'ready') send({ type: 'reset' })
+  }
+
   const idleKeys = active && settled
   useHotkey('2', () => setPenalty('+2'), 'Cube: toggle +2 on the last solve', {
     group: GROUP,
@@ -200,6 +231,20 @@ export function CubeTimer({ active }: { active: boolean }) {
         : timer.phase === 'running'
           ? 'any key to stop'
           : 'hold space'
+  const padHint =
+    timer.phase === 'holding'
+      ? 'keep holding…'
+      : timer.phase === 'ready'
+        ? 'release to start'
+        : timer.phase === 'running'
+          ? 'tap to stop'
+          : 'hold, then release to start'
+  const padTone =
+    timer.phase === 'holding'
+      ? 'border-bad text-bad'
+      : timer.phase === 'ready'
+        ? 'border-ok text-ok'
+        : 'border-border text-muted'
 
   const s = stats.data
   const statCells: [string, string][] = [
@@ -216,19 +261,19 @@ export function CubeTimer({ active }: { active: boolean }) {
         <p className="font-mono text-sm leading-relaxed text-muted" aria-label="Scramble">
           {scramble}
         </p>
-        <span className="shrink-0 text-xs text-muted">
+        <span className="shrink-0 text-xs text-muted pointer-coarse:hidden">
           <Kbd>n</Kbd> new
         </span>
       </div>
 
       <div className="py-6 text-center">
         <div
-          className={`font-mono text-7xl font-semibold tabular-nums ${PHASE_COLOR[timer.phase]}`}
+          className={`font-mono text-6xl sm:text-7xl font-semibold tabular-nums ${PHASE_COLOR[timer.phase]}`}
           aria-live="off"
         >
           {display}
         </div>
-        <div className="mt-2 text-xs text-muted">
+        <div className="mt-2 text-xs text-muted pointer-coarse:hidden">
           {hint}
           {settled ? (
             <>
@@ -236,6 +281,49 @@ export function CubeTimer({ active }: { active: boolean }) {
               <Kbd>2</Kbd> +2 · <Kbd>x</Kbd> DNF · <Kbd>⌫</Kbd> delete
             </>
           ) : null}
+        </div>
+      </div>
+
+      <div className="hidden space-y-2 any-pointer-coarse:block">
+        <div
+          role="button"
+          tabIndex={-1}
+          aria-label="Timer pad: hold, release to start, tap to stop"
+          onPointerDown={padDown}
+          onPointerUp={padUp}
+          onPointerCancel={padCancel}
+          onContextMenu={(e) => e.preventDefault()}
+          className={`flex h-44 select-none items-center justify-center rounded-xl border-2 bg-panel-2 text-sm font-medium [-webkit-touch-callout:none] [touch-action:none] ${padTone}`}
+        >
+          {padHint}
+        </div>
+        <div className="grid grid-cols-4 gap-2">
+          <Button
+            disabled={!last || !settled}
+            variant={last?.penalty === '+2' ? 'primary' : 'ghost'}
+            onClick={() => setPenalty('+2')}
+          >
+            +2
+          </Button>
+          <Button
+            disabled={!last || !settled}
+            variant={last?.penalty === 'dnf' ? 'primary' : 'ghost'}
+            onClick={() => setPenalty('dnf')}
+          >
+            DNF
+          </Button>
+          <Button disabled={!settled} onClick={() => setScramble(generateScramble())}>
+            Scramble
+          </Button>
+          <Button
+            variant="danger"
+            disabled={!last || !settled}
+            onClick={() => {
+              if (last) confirmDelete(last)
+            }}
+          >
+            Delete
+          </Button>
         </div>
       </div>
 
@@ -255,7 +343,9 @@ export function CubeTimer({ active }: { active: boolean }) {
       <div>
         <h3 className="mb-1 text-xs font-medium text-muted">Last 12 solves</h3>
         {solves.data && solves.data.length === 0 ? (
-          <p className="text-sm text-muted">No solves yet. Hold space to start.</p>
+          <p className="text-sm text-muted">
+            No solves yet. <span className="pointer-coarse:hidden">Hold space to start.</span>
+          </p>
         ) : (
           <ul className="divide-y divide-border">
             {(solves.data ?? []).map((sv, i) => (
@@ -271,7 +361,7 @@ export function CubeTimer({ active }: { active: boolean }) {
                   type="button"
                   aria-label="Delete solve"
                   onClick={() => confirmDelete(sv)}
-                  className="ml-auto px-1 text-muted hover:text-bad"
+                  className="ml-auto px-1 text-muted hover:text-bad pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:text-lg"
                 >
                   ×
                 </button>

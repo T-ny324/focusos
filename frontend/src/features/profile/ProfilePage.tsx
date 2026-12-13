@@ -20,7 +20,7 @@ export function ProfilePage() {
     <div className="space-y-4">
       <header className="flex items-baseline justify-between">
         <h1 className="text-lg font-semibold tracking-tight">Profile</h1>
-        <p className="text-xs text-muted">
+        <p className="text-xs text-muted pointer-coarse:hidden">
           <Kbd>n</Kbd> save a stats snapshot
         </p>
       </header>
@@ -120,8 +120,10 @@ function StatsCard({ onSave }: { onSave: () => void }) {
           onSelect={(k) => setSelected((cur) => (cur === k ? null : k))}
         />
         <p className="text-xs text-muted">
-          Click a row for its history. A no-data attribute is shown as “no data”, never 0; on the
-          radar it sits at the centre with a hollow dot.
+          <span className="pointer-coarse:hidden">Click</span>
+          <span className="hidden pointer-coarse:inline">Tap</span> a row for its history. A no-data
+          attribute is shown as “no data”, never 0; on the radar it sits at the centre with a hollow
+          dot.
         </p>
         {selected ? <AttributeHistory attributeKey={selected} nowDay={server.day_key} /> : null}
       </div>
@@ -132,7 +134,7 @@ function StatsCard({ onSave }: { onSave: () => void }) {
     <Card
       title="Stats"
       action={
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center justify-end gap-2 sm:gap-3">
           {list ? (
             <SnapshotCompare snapshots={list} value={compareId} onChange={setChoice} />
           ) : null}

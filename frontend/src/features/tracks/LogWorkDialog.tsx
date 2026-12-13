@@ -95,10 +95,12 @@ function LogForm({ project, onClose }: { project: ProjectOut; onClose: () => voi
             />
           </Field>
         </div>
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-[11px] text-muted">
-            Enter logs and keeps this open · Esc closes · total{' '}
-            {formatMinutesCompact(project.total_minutes)}
+            <span className="pointer-coarse:hidden">
+              Enter logs and keeps this open · Esc closes ·{' '}
+            </span>
+            total {formatMinutesCompact(project.total_minutes)}
           </span>
           <div className="flex gap-2">
             <Button type="button" onClick={onClose}>
@@ -133,7 +135,7 @@ function LogForm({ project, onClose }: { project: ProjectOut; onClose: () => voi
                   aria-label="Delete entry"
                   title="Delete entry"
                   disabled={removeEntry.isPending}
-                  className="shrink-0 px-1 text-muted hover:text-bad"
+                  className="shrink-0 px-1 text-muted hover:text-bad pointer-coarse:px-3 pointer-coarse:py-2"
                   onClick={() => {
                     if (!window.confirm(`Delete this entry (“${e.text}”)?`)) return
                     removeEntry.mutate(

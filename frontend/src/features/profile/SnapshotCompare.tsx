@@ -19,10 +19,10 @@ export function SnapshotCompare({
     })),
   ]
   return (
-    <label className="flex items-center gap-2 text-xs text-muted">
+    <label className="flex items-center gap-2 text-xs text-muted max-sm:w-full">
       Compare with
       <Select
-        className="w-56"
+        className="w-full min-w-0 sm:w-56"
         aria-label="Compare with snapshot"
         options={options}
         value={value === null ? '' : String(value)}

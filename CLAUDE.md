@@ -13,6 +13,7 @@ Approved plan: `~/.claude/plans/peaceful-crafting-clover.md`.
 | M3 self-knowledge | **stats radar done** (2026-11-15) | Profile → Stats radar + immutable snapshots shipped first (migration `b603b06f5df7`); focus analytics, weekly review, export still open |
 | Day plans (chat ↔ planner) | **done** (2026-11-17) | Today view by date, `set_day_plan`/`get_day_plan`/`update_block`/`move_block`/`carry_over` MCP tools, tutor sessions linked to blocks; migrations `f9a28c4b6a93`, `3c7d1e5a9b42` (kind-first tracks) |
 | Learning tracks (tutor) | **done** (2026-11-25) | editable `tutor_tracks` replace the Prob/Stats/Fin/Code areas; per-track + overall progress, archive/restore, Profile → Learning progress, Settings → Learning tracks, 8 new MCP tools; migration `7d2e4f1a9c03` |
+| iPad / iPhone access | **done** (2026-12-13) | responsive + touch UI on every page, home-screen install, Tailscale `serve` → 127.0.0.1 (docs/REMOTE_ACCESS.md) |
 | M4 agents | — | planner/review/profiler/curriculum agents, Anthropic backend |
 
 ## Commands
@@ -27,6 +28,7 @@ make migrate   # alembic upgrade head (also runs automatically at app startup)
 make revision m="m1 tables"   # autogenerate a migration (integration step only)
 scripts/focusos.command       # double-click: start server if needed, open browser
 scripts/install-launchd.sh    # optional: run the server at login via launchd (after make build)
+scripts/setup-tailscale.sh    # serve it to your own iPad/iPhone over Tailscale HTTPS (--off undoes; docs/REMOTE_ACCESS.md)
 uv run python -m backend.mcp_server            # MCP server for the Claude tutor (stdio; Claude Desktop launches it)
 uv run python scripts/tutor_smoke.py           # MCP end-to-end smoke test on a scratch instance (:8399)
 uv run python -m backend.cli tutor-import f.json   # import a tutoring session (docs/import_session.example.json)
@@ -95,6 +97,8 @@ Applications (M2): `n` new · `↑/↓` select · `e`/Enter edit (Enter only whe
 Brain gym (M2): `space` hold-to-time · `2` +2 · `x` DNF · `n` scramble · `backspace` delete last · `a` algorithm ·
 `c` chess log. Agents: `a/r` accept/reject.
 Profile (stats radar): `n` save a snapshot (Enter saves) · Enter/Space on a table row shows that attribute's history.
+**Touch** (iPad/iPhone): every hotkey-only action also has a button; the shell's floating **+** (touch screens
+only) fires the global `q/s/k/d` through `registry.trigger(combo, group)`, which honours modal depth like a key press.
 Today (day plan card): `←/→` previous/next day · `t` back to today · `/?day=YYYY-MM-DD` opens a day; block actions are buttons (Start/Done/Partial/Skip/Move/Undo).
 
 ### Module boundaries (enforced by `scripts/check_module_boundaries.py`, part of `make check`)
@@ -152,6 +156,18 @@ another module; they list such needs under "Needs from integration".
 4. integration-engineer → reviewer → fixes → `make check` → commit → report.
 
 ## Decisions log
+- 2026-12-13 **iPad/iPhone = browsers on the Mac's server, over Tailscale.** No sync, no second database, no login:
+  the server stays on `127.0.0.1` and `tailscale serve` (HTTPS, tailnet only) forwards to it, so the trust boundary is
+  "devices on Tony's tailnet". `scripts/setup-tailscale.sh` refuses while Tailscale Funnel is on for the Mac and
+  won't replace another HTTPS serve mapping. UI rules: desktop classes stay as they were, phone layouts are
+  mobile-first below `sm`/`md` (sidebar → top bar + drawer below md); touch-only additions use `pointer-coarse:`
+  (hide `<kbd>` hints, 44px targets, ≥16px fields so iOS doesn't zoom, Dialog × button) or `any-pointer-coarse:`
+  (floating quick actions, brain-gym touch pad, applications action bar). iPadOS reports a coarse pointer even with
+  a Magic Keyboard, so hints are hidden there while the keys still work. The drawer is tied to the history entry
+  it opened on and closes at md width, so it can never leave page hotkeys suppressed. Home-screen install via
+  `public/manifest.webmanifest` + apple meta tags (black-translucent status bar, safe-area insets); no service
+  worker, so the app needs the Mac awake. Verified with Playwright touch emulation at 390×844, 820×1180, 1180×820
+  and 1280×800 (no page-level horizontal overflow); real devices not yet tried.
 - 2026-11-17 **Day plans extend the planner; no `day_plans` table.** A chat spec asked for `day_plans`/`plan_blocks`
   keyed by date with topic/item/session link tables. The planner already had exactly that shape (`plans.day_key`
   unique, `plan_blocks`), so the feature extends it instead of adding a second plan per day: new plan columns

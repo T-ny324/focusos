@@ -103,8 +103,8 @@ function AddHabitForm({ nameRef }: { nameRef: RefObject<HTMLInputElement | null>
   }
 
   return (
-    <form onSubmit={submit} className="flex items-end gap-3">
-      <Field label="Name" className="flex-1">
+    <form onSubmit={submit} className="flex flex-wrap items-end gap-3">
+      <Field label="Name" className="basis-full sm:basis-0 sm:flex-1">
         {/* Raw <input>: the shared Input doesn't forward a ref yet (see "Needs from integration"). */}
         <input
           ref={nameRef}
@@ -135,7 +135,7 @@ function AddHabitForm({ nameRef }: { nameRef: RefObject<HTMLInputElement | null>
       <Button type="submit" variant="primary" disabled={!valid || create.isPending} hotkey="⏎">
         Add
       </Button>
-      <span className="pb-2 text-xs text-muted">
+      <span className="pb-2 text-xs text-muted pointer-coarse:hidden">
         <kbd>n</kbd> focuses the name
       </span>
     </form>
@@ -153,7 +153,7 @@ function HabitCard({ item, streak }: { item: HabitTodayItem; streak: StreakInfo 
 
   return (
     <Card>
-      <div className="flex items-start justify-between gap-4">
+      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
         <div className="min-w-0">
           <div className="flex items-baseline gap-2">
             <h2 className="truncate text-sm font-semibold">{habit.name}</h2>
@@ -171,7 +171,7 @@ function HabitCard({ item, streak }: { item: HabitTodayItem; streak: StreakInfo 
         </div>
       </div>
 
-      <dl className="mt-3 grid grid-cols-5 gap-3">
+      <dl className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-5">
         <Stat
           label="Current streak"
           value={streak ? formatStreak(streak.current_streak, unit, 'long') : '—'}
@@ -310,7 +310,7 @@ function EditHabitDialog({ habit, onClose }: { habit: HabitOut; onClose: () => v
         <Field label="Description" hint="Optional. Shown under the name on this page.">
           <Input value={description} onChange={(e) => setDescription(e.target.value)} />
         </Field>
-        <div className="flex items-end gap-3">
+        <div className="flex flex-wrap items-end gap-3">
           <div>
             <div className="mb-1 text-xs font-medium text-muted">Cadence</div>
             <Segmented

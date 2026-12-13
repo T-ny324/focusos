@@ -1,4 +1,4 @@
-import type { ReactElement } from 'react'
+import { useEffect, useState, type ReactElement } from 'react'
 import {
   Legend,
   PolarAngleAxis,
@@ -53,6 +53,22 @@ interface TooltipProps {
   payload?: ReadonlyArray<{ payload?: unknown }>
 }
 
+const NARROW_QUERY = '(max-width: 639px)'
+
+/** True below Tailwind's sm breakpoint: the radar uses a smaller radius and shorter labels. */
+function useNarrow(): boolean {
+  const [narrow, setNarrow] = useState(() => window.matchMedia(NARROW_QUERY).matches)
+  useEffect(() => {
+    const mq = window.matchMedia(NARROW_QUERY)
+    const on = () => setNarrow(mq.matches)
+    mq.addEventListener('change', on)
+    return () => mq.removeEventListener('change', on)
+  }, [])
+  return narrow
+}
+
+const NARROW_LABEL_MAX = 12
+
 export function StatsRadar({
   rows,
   comparedLabel,
@@ -64,6 +80,7 @@ export function StatsRadar({
   const c = useThemeColors()
   const hasCompared = comparedLabel !== null
   const data = toRadarData(rows, hasCompared)
+  const narrow = useNarrow()
 
   const renderTooltip = ({ active, payload }: TooltipProps) => {
     const datum = payload?.[0]?.payload
@@ -93,16 +110,20 @@ export function StatsRadar({
 
   return (
     <div role="img" aria-label="Stats radar chart">
-      <ResponsiveContainer width="100%" height={400}>
+      <ResponsiveContainer width="100%" height={narrow ? 320 : 400}>
         <RadarChart
           data={data}
-          outerRadius="78%"
-          margin={{ top: 12, right: 24, bottom: 12, left: 24 }}
+          outerRadius={narrow ? '62%' : '78%'}
+          margin={
+            narrow
+              ? { top: 8, right: 8, bottom: 8, left: 8 }
+              : { top: 12, right: 24, bottom: 12, left: 24 }
+          }
         >
           <PolarGrid stroke={c.border} />
           <PolarAngleAxis
             dataKey="label"
-            tick={(p: unknown) => <AngleTick props={p} fill={c.muted} />}
+            tick={(p: unknown) => <AngleTick props={p} fill={c.muted} narrow={narrow} />}
           />
           <PolarRadiusAxis
             angle={90 - 180 / Math.max(data.length, 3)} // ring labels sit between the first two axes
@@ -162,9 +183,13 @@ function isTickProps(v: unknown): v is TickProps {
 }
 
 /** Axis label hugging its vertex: anchored by side, nudged 4 px outwards from the centre. */
-function AngleTick({ props, fill }: { props: unknown; fill: string }) {
+function AngleTick({ props, fill, narrow }: { props: unknown; fill: string; narrow: boolean }) {
   if (!isTickProps(props)) return <g />
   const { x, y, textAnchor, payload } = props
+  const text =
+    narrow && payload.value.length > NARROW_LABEL_MAX
+      ? `${payload.value.slice(0, NARROW_LABEL_MAX - 1)}…`
+      : payload.value
   const dx = textAnchor === 'start' ? 4 : textAnchor === 'end' ? -4 : 0
   return (
     <text
@@ -173,9 +198,9 @@ function AngleTick({ props, fill }: { props: unknown; fill: string }) {
       textAnchor={textAnchor}
       dominantBaseline="central"
       fill={fill}
-      fontSize={12}
+      fontSize={narrow ? 10 : 12}
     >
-      {payload.value}
+      {text}
     </text>
   )
 }

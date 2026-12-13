@@ -50,55 +50,57 @@ export function TracksTable({
         </Button>
       }
     >
-      <table className="w-full table-fixed border-collapse text-sm">
-        <colgroup>
-          <col />
-          <col className="w-20" />
-          <col className="w-24" />
-          <col className="w-56" />
-          <col className="w-28" />
-          <col className="w-8" />
-        </colgroup>
-        <thead>
-          <tr className="text-left text-[11px] uppercase tracking-wider text-muted">
-            <th className="py-1 font-medium">Track</th>
-            <th className="py-1 font-medium">Weight</th>
-            <th className="py-1 font-medium">Target /wk</th>
-            <th className="py-1 font-medium">This week</th>
-            <th className="py-1 font-medium">Preset</th>
-            <th className="py-1 font-medium" />
-          </tr>
-        </thead>
-        <tbody>
-          {groupByTier(tracks).map((g) => (
-            <Fragment key={g.tier}>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[40rem] table-fixed border-collapse text-sm">
+          <colgroup>
+            <col />
+            <col className="w-20" />
+            <col className="w-24" />
+            <col className="w-56" />
+            <col className="w-28" />
+            <col className="w-8" />
+          </colgroup>
+          <thead>
+            <tr className="text-left text-[11px] uppercase tracking-wider text-muted">
+              <th className="py-1 font-medium">Track</th>
+              <th className="py-1 font-medium">Weight</th>
+              <th className="py-1 font-medium">Target /wk</th>
+              <th className="py-1 font-medium">This week</th>
+              <th className="py-1 font-medium">Preset</th>
+              <th className="py-1 font-medium" />
+            </tr>
+          </thead>
+          <tbody>
+            {groupByTier(tracks).map((g) => (
+              <Fragment key={g.tier}>
+                <tr>
+                  <td
+                    colSpan={6}
+                    className={`pt-3 pb-1 text-[11px] font-semibold uppercase tracking-wider ${tierColorClass(g.tier)}`}
+                  >
+                    Tier {g.tier} · {TIER_LABELS[g.tier]}
+                  </td>
+                </tr>
+                {g.tracks.map((t) => (
+                  <TrackRow
+                    key={t.key}
+                    track={t}
+                    weekMinutes={sessionMinutes.get(t.key) ?? 0}
+                    onSave={save}
+                  />
+                ))}
+              </Fragment>
+            ))}
+            {tracks.length === 0 ? (
               <tr>
-                <td
-                  colSpan={6}
-                  className={`pt-3 pb-1 text-[11px] font-semibold uppercase tracking-wider ${tierColorClass(g.tier)}`}
-                >
-                  Tier {g.tier} · {TIER_LABELS[g.tier]}
+                <td colSpan={6} className="py-2 text-muted">
+                  No tracks. Run <code>make seed</code> or add one.
                 </td>
               </tr>
-              {g.tracks.map((t) => (
-                <TrackRow
-                  key={t.key}
-                  track={t}
-                  weekMinutes={sessionMinutes.get(t.key) ?? 0}
-                  onSave={save}
-                />
-              ))}
-            </Fragment>
-          ))}
-          {tracks.length === 0 ? (
-            <tr>
-              <td colSpan={6} className="py-2 text-muted">
-                No tracks. Run <code>make seed</code> or add one.
-              </td>
-            </tr>
-          ) : null}
-        </tbody>
-      </table>
+            ) : null}
+          </tbody>
+        </table>
+      </div>
       <p className="mt-3 text-xs text-muted">
         Weight 0–1 feeds the planner; targets accept h:mm, “4h 30m” or minutes. Edits save on Enter
         or blur. “This week” is finished focus-session time this ISO week (Mon–Sun).
@@ -314,7 +316,7 @@ function NewTrackForm({ onClose }: { onClose: () => void }) {
         submit()
       }}
     >
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <Field label="Name">
           <Input
             autoFocus
@@ -345,7 +347,7 @@ function NewTrackForm({ onClose }: { onClose: () => void }) {
           />
         </Field>
       </div>
-      <div className="grid grid-cols-3 gap-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <Field label="Tier">
           <Select
             value={String(tier)}

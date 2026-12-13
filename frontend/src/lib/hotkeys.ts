@@ -102,6 +102,24 @@ export class HotkeyRegistry {
     return [...this.bindings]
   }
 
+  /**
+   * Run the most recent binding for `combo` (restricted to `group` when given) as if it had been
+   * pressed. Touch UIs use this so a button and its hotkey share one handler. Like a key press, it
+   * skips global bindings while a modal is open. Returns false when nothing fired.
+   */
+  trigger(combo: string, group?: string): boolean {
+    const want = parseCombo(combo).join(' ')
+    for (let i = this.bindings.length - 1; i >= 0; i--) {
+      const b = this.bindings[i]
+      if (parseCombo(b.combo).join(' ') !== want) continue
+      if (group !== undefined && b.group !== group) continue
+      if (this.depth > 0 && b.scope !== 'modal') continue
+      b.handler(syntheticKeyEvent(want))
+      return true
+    }
+    return false
+  }
+
   clear(): void {
     this.bindings = []
     this.resetBuffer()
@@ -149,6 +167,12 @@ export class HotkeyRegistry {
     this.resetBuffer()
     return false
   }
+}
+
+/** A keydown event for `trigger`; handlers only ever read `key` or call `preventDefault`. */
+function syntheticKeyEvent(key: string): KeyboardEvent {
+  if (typeof KeyboardEvent !== 'undefined') return new KeyboardEvent('keydown', { key })
+  return { key, preventDefault: () => undefined } as unknown as KeyboardEvent
 }
 
 export const registry = new HotkeyRegistry()

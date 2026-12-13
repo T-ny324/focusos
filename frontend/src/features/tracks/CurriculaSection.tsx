@@ -69,11 +69,15 @@ function TrackCurriculum({
 
   return (
     <details className="group rounded-md border border-border bg-panel">
-      <summary className="flex cursor-pointer list-none items-center gap-3 px-3 py-1.5 text-sm select-none [&::-webkit-details-marker]:hidden">
+      <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1.5 text-sm select-none pointer-coarse:py-2.5 [&::-webkit-details-marker]:hidden">
         <span className="inline-block w-3 text-xs text-muted transition group-open:rotate-90">
           ▸
         </span>
-        <TrackBadge trackKey={track.key} tracks={[track]} className="w-56 text-sm" />
+        <TrackBadge
+          trackKey={track.key}
+          tracks={[track]}
+          className="min-w-0 flex-1 text-sm sm:w-56 sm:flex-none"
+        />
         <span className="w-20 font-mono text-xs text-muted">
           {done}/{items.length} done
         </span>
@@ -98,17 +102,17 @@ function TrackCurriculum({
             {items.map((item) => (
               <li
                 key={item.id}
-                className="grid grid-cols-[auto_4.5rem_1fr_7rem_5rem_3rem_auto_auto] items-center gap-x-2 py-1 text-sm"
+                className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-border/40 py-1.5 text-sm first:border-t-0 sm:grid sm:grid-cols-[auto_4.5rem_1fr_7rem_5rem_3rem_auto_auto] sm:border-t-0 sm:py-1"
               >
                 <input
                   type="checkbox"
                   aria-label={`${item.title} done`}
                   checked={item.status === 'done'}
                   onChange={(e) => setStatus(item, e.target.checked)}
-                  className="h-3.5 w-3.5 accent-[var(--color-accent)]"
+                  className="h-3.5 w-3.5 accent-[var(--color-accent)] pointer-coarse:h-5 pointer-coarse:w-5"
                 />
                 <span className="text-[10px] uppercase tracking-wider text-muted">{item.kind}</span>
-                <span className="flex min-w-0 items-center gap-1.5">
+                <span className="flex min-w-0 flex-1 basis-40 items-center gap-1.5 sm:basis-auto sm:flex-none">
                   <span
                     className={`truncate ${item.status === 'done' ? 'text-muted line-through' : ''}`}
                   >
@@ -119,7 +123,7 @@ function TrackCurriculum({
                       href={item.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="shrink-0 text-xs text-muted hover:text-fg"
+                      className="shrink-0 text-xs text-muted hover:text-fg pointer-coarse:p-2"
                       title={item.url}
                     >
                       ↗
@@ -154,7 +158,7 @@ function TrackCurriculum({
                   aria-label={`Delete ${item.title}`}
                   title="Delete"
                   onClick={() => del(item)}
-                  className="px-1 text-muted hover:text-bad"
+                  className="px-1 text-muted hover:text-bad pointer-coarse:px-3 pointer-coarse:py-2"
                 >
                   ×
                 </button>
@@ -167,7 +171,7 @@ function TrackCurriculum({
             Add item
           </Button>
           {items.length > 0 ? (
-            <span className="text-[11px] text-muted">
+            <span className="text-[11px] text-muted pointer-coarse:hidden">
               Tick = done · order edits reorder · × deletes
             </span>
           ) : null}
@@ -212,7 +216,7 @@ function OrderCell({ order, onCommit }: { order: number; onCommit: (order: numbe
       step={1}
       defaultValue={order}
       aria-label="order"
-      className="py-0.5 text-right font-mono text-xs"
+      className="w-16 py-0.5 text-right font-mono text-xs sm:w-full"
       onBlur={(e) => commit(e.currentTarget)}
       onKeyDown={keys}
     />

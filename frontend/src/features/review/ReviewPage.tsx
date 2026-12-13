@@ -88,7 +88,7 @@ function RecentDays({
       {rows.map((r) => (
         <li
           key={r.day_key}
-          className="grid grid-cols-[7rem_8rem_1fr_auto] items-baseline gap-3 py-1.5"
+          className="grid grid-cols-[1fr_auto] items-baseline gap-x-3 gap-y-0.5 py-1.5 sm:grid-cols-[7rem_8rem_1fr_auto]"
         >
           <span className="whitespace-nowrap">
             {formatDayKey(r.day_key)}
@@ -104,10 +104,10 @@ function RecentDays({
               <span className="text-muted">—</span>
             )}
           </span>
-          <span className="truncate" title={r.lesson ?? undefined}>
+          <span className="col-span-2 truncate sm:col-span-1" title={r.lesson ?? undefined}>
             {r.lesson ?? <span className="text-muted">no lesson</span>}
           </span>
-          <span className="flex gap-2 text-xs whitespace-nowrap tabular-nums">
+          <span className="col-span-2 flex gap-2 text-xs whitespace-nowrap tabular-nums sm:col-span-1">
             <Marker label="AM" done={r.morning_done_at !== null} />
             <Marker label="PM" done={r.shutdown_at !== null} />
           </span>
