@@ -102,12 +102,20 @@ export function Layout() {
   // the back gesture) closes it. Widening past phone width closes it too, so a hidden sheet never
   // keeps the page hotkeys suppressed.
   const [moreOpenAt, setMoreOpenAt] = useState<string | null>(null)
+  // Leaving phone width forgets the sheet, so rotating back never reopens it.
+  if (!phone && moreOpenAt !== null) setMoreOpenAt(null)
   const moreOpen = moreOpenAt === location.key && phone
   const closeMore = () => setMoreOpenAt(null)
   const logQuestion = () => {
     closeMore()
-    // After the sheet has closed (and popped its modal depth), open the global quick-log dialog.
-    setTimeout(() => registry.trigger('q', 'Practice'), 0)
+    // Open the global quick-log dialog once the sheet has closed and popped its modal depth
+    // (trigger refuses global bindings while a modal is open); retry briefly rather than rely on
+    // exact effect timing.
+    let tries = 0
+    const fire = () => {
+      if (!registry.trigger('q', 'Practice') && ++tries < 10) setTimeout(fire, 30)
+    }
+    setTimeout(fire, 0)
   }
   const current = NAV.find((item) =>
     item.path === '/' ? location.pathname === '/' : location.pathname.startsWith(item.path),
@@ -150,7 +158,8 @@ export function Layout() {
             <div className="min-w-0 flex-1 truncate text-base font-semibold">
               {current?.label ?? 'FocusOS'}
             </div>
-            <div className="text-xs text-muted">{dayKey}</div>
+            {/* Today's screen shows the date itself. */}
+            {location.pathname === '/' ? null : <div className="text-xs text-muted">{dayKey}</div>}
           </header>
         ) : null}
         <main className="flex-1 overflow-y-auto">

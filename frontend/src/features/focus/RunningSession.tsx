@@ -20,7 +20,9 @@ import type { SessionOut } from './types'
 export function RunningSession({ session }: { session: SessionOut }) {
   const now = useNow()
   const phone = useIsPhone()
-  useWakeLock(true)
+  // Phone only (iPad and Mac keep their own sleep settings), and not while paused: a paused
+  // session can sit for hours.
+  useWakeLock(phone && session.state !== 'paused')
   const tracks = useTracks()
   const summary = useTodaySummary()
   const pause = usePauseSession()

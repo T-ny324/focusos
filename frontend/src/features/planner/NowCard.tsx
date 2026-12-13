@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Button, MathText } from '@/components/ui'
 import { SessionBanner, useCurrentSession } from '@/features/focus'
@@ -27,6 +27,19 @@ export function NowCard() {
   const update = useUpdateBlock()
   const [skipping, setSkipping] = useState(false)
   const [showNotes, setShowNotes] = useState(false)
+  // Done credits the block without a focus session, so it takes a second tap (within 3 s): a
+  // slip just below Start must not mark work as done.
+  const [confirmDone, setConfirmDone] = useState(false)
+  useEffect(() => {
+    if (!confirmDone) return
+    const t = setTimeout(() => setConfirmDone(false), 3000)
+    return () => clearTimeout(t)
+  }, [confirmDone])
+
+  // Until we know whether a session is running, offer nothing (Start would 409).
+  if (session.isPending) {
+    return <section aria-label="Now" className="h-40 rounded-xl border border-border bg-panel" />
+  }
 
   if (session.data) {
     return (
@@ -88,11 +101,21 @@ export function NowCard() {
       <div className="mt-2 grid grid-cols-2 gap-2">
         <Button
           disabled={update.isPending}
-          onClick={() => update.mutate({ id: block.id, body: { status: 'done' } })}
+          className={confirmDone ? 'border-ok text-ok' : ''}
+          onClick={() => {
+            if (!confirmDone) {
+              setConfirmDone(true)
+              return
+            }
+            setConfirmDone(false)
+            update.mutate({ id: block.id, body: { status: 'done' } })
+          }}
         >
-          Done
+          {confirmDone ? 'Tap again: done' : 'Done'}
         </Button>
-        <Button onClick={() => setSkipping(true)}>Skip</Button>
+        <Button disabled={update.isPending} onClick={() => setSkipping(true)}>
+          Skip
+        </Button>
       </div>
       <SkipDialog block={block} open={skipping} onClose={() => setSkipping(false)} />
     </section>
