@@ -39,13 +39,16 @@ function SlotHotkey({
 /**
  * Today's check-offs: one row per active habit — checkbox, name, current streak and the
  * never-miss-twice marker. Click or `h 1`…`h 9` toggles (POST/DELETE /habits/{id}/check).
- * `compact` hides descriptions and tightens spacing for the Today page; `dayKey` targets another day.
+ * `compact` hides descriptions and tightens spacing for the Today page; `large` gives the phone's
+ * big thumb-sized toggles; `dayKey` targets another day.
  */
 export function HabitChecklist({
   compact = false,
+  large = false,
   dayKey,
 }: {
   compact?: boolean
+  large?: boolean
   dayKey?: string
 }) {
   const today = useHabitsToday(dayKey)
@@ -89,13 +92,14 @@ export function HabitChecklist({
           )}
         </p>
       ) : (
-        <ul className={compact ? 'space-y-0.5' : 'space-y-1'}>
+        <ul className={large ? 'space-y-1.5' : compact ? 'space-y-0.5' : 'space-y-1'}>
           {items.map((item, i) => (
             <HabitRow
               key={item.habit.id}
               item={item}
               slot={i < HOTKEY_SLOTS.length ? i + 1 : null}
               compact={compact}
+              large={large}
               onToggle={() => latest.current.toggle(item)}
             />
           ))}
@@ -109,11 +113,13 @@ function HabitRow({
   item,
   slot,
   compact,
+  large,
   onToggle,
 }: {
   item: HabitTodayItem
   slot: number | null
   compact: boolean
+  large: boolean
   onToggle: () => void
 }) {
   const { habit, checked, streak, missed_yesterday, never_miss_twice_warning } = item
@@ -125,15 +131,23 @@ function HabitRow({
         role="checkbox"
         aria-checked={checked}
         onClick={onToggle}
-        className={`flex w-full items-center gap-2.5 rounded-md px-1.5 text-left text-sm transition hover:bg-panel-2 pointer-coarse:min-h-11 ${
-          compact ? 'py-0.5' : 'py-1'
-        }`}
+        className={
+          large
+            ? `flex min-h-14 w-full items-center gap-3 rounded-lg border px-3 text-left text-base transition ${
+                checked ? 'border-ok/40 bg-ok/10' : 'border-border bg-panel-2/40'
+              }`
+            : `flex w-full items-center gap-2.5 rounded-md px-1.5 text-left text-sm transition hover:bg-panel-2 pointer-coarse:min-h-11 ${
+                compact ? 'py-0.5' : 'py-1'
+              }`
+        }
       >
         <span
           aria-hidden="true"
-          className={`flex h-4 w-4 shrink-0 pointer-coarse:h-6 pointer-coarse:w-6 pointer-coarse:text-sm items-center justify-center rounded-sm border text-[11px] leading-none ${
-            checked ? 'border-ok bg-ok text-black' : 'border-border bg-panel-2'
-          }`}
+          className={`flex shrink-0 items-center justify-center rounded-sm border leading-none ${
+            large
+              ? 'h-7 w-7 rounded-md text-base'
+              : 'h-4 w-4 text-[11px] pointer-coarse:h-6 pointer-coarse:w-6 pointer-coarse:text-sm'
+          } ${checked ? 'border-ok bg-ok text-black' : 'border-border bg-panel-2'}`}
         >
           {checked ? '✓' : ''}
         </span>

@@ -5,6 +5,7 @@ import { Dialog } from '@/components/ui/Dialog'
 import { Field, Input, inputClass } from '@/components/ui/Input'
 import { Segmented, type SegmentOption } from '@/components/ui/Segmented'
 import { useHotkey } from '@/lib/hotkeys'
+import { useIsPhone } from '@/lib/media'
 import { formatDayKey } from '@/lib/time'
 import { HabitChecklist } from './HabitChecklist'
 import { HeatmapView } from './HeatmapView'
@@ -40,8 +41,52 @@ export function HabitsPage() {
   const nameRef = useRef<HTMLInputElement>(null)
   useHotkey('n', () => nameRef.current?.focus(), 'New habit', { group: 'Habits' })
 
+  const phone = useIsPhone()
+  const [adding, setAdding] = useState(false)
+
   const streakById = new Map((streaks.data ?? []).map((s) => [s.habit_id, s]))
   const archived = (all.data ?? []).filter((h) => !h.active)
+
+  if (phone) {
+    // Phone: today's big toggles first; each habit's details fold open on tap; adding is a sheet.
+    return (
+      <div className="space-y-4">
+        <Card
+          title={today.data ? `Today · ${formatDayKey(today.data.day_key)}` : 'Today'}
+          action={
+            today.data ? (
+              <span className="font-mono text-sm text-muted">
+                {today.data.checked}/{today.data.total}
+              </span>
+            ) : null
+          }
+        >
+          <HabitChecklist large />
+        </Card>
+
+        {(today.data?.items ?? []).map((item) => (
+          <HabitCard
+            key={item.habit.id}
+            item={item}
+            streak={streakById.get(item.habit.id)}
+            collapsible
+          />
+        ))}
+
+        <Button className="w-full" onClick={() => setAdding(true)}>
+          Add habit
+        </Button>
+        <Dialog open={adding} onClose={() => setAdding(false)} title="Add habit">
+          <AddHabitForm nameRef={nameRef} onAdded={() => setAdding(false)} />
+        </Dialog>
+
+        {archived.length > 0 ? <ArchivedList habits={archived} /> : null}
+        <p className="px-1 text-xs text-muted">
+          Never miss twice: one miss is fine; a second in a row gets flagged.
+        </p>
+      </div>
+    )
+  }
 
   return (
     <div className="space-y-4">
@@ -81,7 +126,14 @@ export function HabitsPage() {
 
 // --- add ---------------------------------------------------------------------------------------
 
-function AddHabitForm({ nameRef }: { nameRef: RefObject<HTMLInputElement | null> }) {
+function AddHabitForm({
+  nameRef,
+  onAdded,
+}: {
+  nameRef: RefObject<HTMLInputElement | null>
+  /** Called after a habit was created (the phone closes its sheet). */
+  onAdded?: () => void
+}) {
   const create = useCreateHabit()
   const [name, setName] = useState('')
   const [cadence, setCadence] = useState<HabitCadence>('daily')
@@ -94,7 +146,12 @@ function AddHabitForm({ nameRef }: { nameRef: RefObject<HTMLInputElement | null>
     if (!valid || targetValue === null || create.isPending) return
     create.mutate(
       { name: name.trim(), cadence, target_per_week: targetValue },
-      { onSuccess: () => setName('') },
+      {
+        onSuccess: () => {
+          setName('')
+          onAdded?.()
+        },
+      },
     )
   }
   function changeCadence(next: HabitCadence) {
@@ -144,21 +201,65 @@ function AddHabitForm({ nameRef }: { nameRef: RefObject<HTMLInputElement | null>
 
 // --- per-habit section -------------------------------------------------------------------------
 
-function HabitCard({ item, streak }: { item: HabitTodayItem; streak: StreakInfo | undefined }) {
+function HabitCard({
+  item,
+  streak,
+  collapsible = false,
+}: {
+  item: HabitTodayItem
+  streak: StreakInfo | undefined
+  /** Phone: a one-line summary that expands to the full card on tap. */
+  collapsible?: boolean
+}) {
   const { habit } = item
-  const heatmap = useHabitHeatmap(habit.id, HEATMAP_WEEKS)
+  const [open, setOpen] = useState(!collapsible)
+  const heatmap = useHabitHeatmap(habit.id, HEATMAP_WEEKS, open)
   const [editing, setEditing] = useState(false)
   const [archiving, setArchiving] = useState(false)
   const unit = streakUnit(habit)
 
+  const summary = collapsible ? (
+    <button
+      type="button"
+      aria-expanded={open}
+      onClick={() => setOpen((o) => !o)}
+      className="flex min-h-11 w-full items-center gap-3 text-left"
+    >
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm font-semibold">{habit.name}</span>
+        <span className="block text-xs text-muted">
+          {cadenceLabel(habit)} · this week{' '}
+          {streak ? `${streak.checks_this_week}/${habit.target_per_week}` : '—'}
+          {item.never_miss_twice_warning ? (
+            <span className="text-warn"> · never miss twice</span>
+          ) : null}
+        </span>
+      </span>
+      <span className="shrink-0 font-mono text-sm text-muted">
+        {streak ? formatStreak(streak.current_streak, unit) : '—'}
+      </span>
+      <span
+        aria-hidden="true"
+        className={`shrink-0 text-muted transition ${open ? 'rotate-90' : ''}`}
+      >
+        ›
+      </span>
+    </button>
+  ) : null
+
+  if (collapsible && !open) return <Card>{summary}</Card>
+
   return (
     <Card>
+      {summary}
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
         <div className="min-w-0">
-          <div className="flex items-baseline gap-2">
-            <h2 className="truncate text-sm font-semibold">{habit.name}</h2>
-            <span className="shrink-0 text-xs text-muted">{cadenceLabel(habit)}</span>
-          </div>
+          {collapsible ? null : (
+            <div className="flex items-baseline gap-2">
+              <h2 className="truncate text-sm font-semibold">{habit.name}</h2>
+              <span className="shrink-0 text-xs text-muted">{cadenceLabel(habit)}</span>
+            </div>
+          )}
           {habit.description ? (
             <p className="mt-0.5 text-xs text-muted">{habit.description}</p>
           ) : null}

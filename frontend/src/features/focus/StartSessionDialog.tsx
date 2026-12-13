@@ -10,6 +10,7 @@ import {
   inputClass,
   type SegmentOption,
 } from '@/components/ui'
+import { useIsPhone } from '@/lib/media'
 import { usePrefs } from '@/features/settings'
 import { trackByKey, useTracks } from '@/features/tracks'
 import { useStartSession } from './api'
@@ -90,6 +91,7 @@ function StartSessionForm({
   onStarted?: (session: SessionOut) => void
   onClose?: () => void
 }) {
+  const phone = useIsPhone()
   const tracks = useTracks()
   const prefs = usePrefs()
   const start = useStartSession()
@@ -173,7 +175,7 @@ function StartSessionForm({
           <input
             ref={intentionRef}
             className={inputClass}
-            autoFocus
+            autoFocus={!phone}
             value={intention}
             onChange={(e) => setIntention(e.target.value)}
             placeholder="e.g. 5 Bayes questions from the set, written up"
@@ -181,17 +183,49 @@ function StartSessionForm({
           />
         </Field>
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <Segmented options={presetOptions} value={presetKind} onChange={setPresetChoice} />
-        <Button
-          type="submit"
-          variant="primary"
-          hotkey="enter"
-          disabled={start.isPending || !trackKey}
-        >
-          Start
-        </Button>
-      </div>
+      {phone ? (
+        <>
+          <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Preset">
+            {presetOptions.map((o) => (
+              <button
+                key={o.value}
+                type="button"
+                role="radio"
+                aria-checked={o.value === presetKind}
+                onClick={() => setPresetChoice(o.value)}
+                className={`min-h-14 rounded-md border px-1 text-sm leading-tight ${
+                  o.value === presetKind
+                    ? 'border-accent bg-panel-2 text-fg'
+                    : 'border-border text-muted'
+                }`}
+              >
+                {o.label}
+              </button>
+            ))}
+          </div>
+          <Button
+            type="submit"
+            variant="primary"
+            className="min-h-16 w-full text-lg"
+            disabled={start.isPending || !trackKey}
+          >
+            Start
+          </Button>
+        </>
+      ) : null}
+      {phone ? null : (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <Segmented options={presetOptions} value={presetKind} onChange={setPresetChoice} />
+          <Button
+            type="submit"
+            variant="primary"
+            hotkey="enter"
+            disabled={start.isPending || !trackKey}
+          >
+            Start
+          </Button>
+        </div>
+      )}
       {error ? <p className="text-xs text-bad">{error}</p> : null}
     </form>
   )

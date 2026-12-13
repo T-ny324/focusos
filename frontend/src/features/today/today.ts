@@ -1,6 +1,6 @@
 import type { MvdStatus } from '@/features/planner'
 import type { Track } from '@/features/tracks'
-import { DEFAULT_ROLLOVER_HOUR, parseHHMM } from '@/lib/time'
+import { DEFAULT_ROLLOVER_HOUR, formatMinutes, parseHHMM } from '@/lib/time'
 
 export interface TrackMinutesLike {
   track_key: string
@@ -88,4 +88,31 @@ export function isEveningLocal(date: Date, shutdownTime: string): boolean {
 export function dueReviewsLine(count: number): string {
   if (count <= 0) return 'No reviews due'
   return count === 1 ? '1 review due' : `${count} reviews due`
+}
+
+/**
+ * The phone's one-line summary under the date, e.g. "Focus 1h 20m / 5h 00m · 4 questions · habits 2/5".
+ * Parts whose data hasn't loaded are left out; null when nothing has loaded.
+ */
+export function compactLine(d: {
+  focusMinutes?: number
+  targetMinutes?: number
+  questions?: number
+  habitsChecked?: number
+  habitsTotal?: number
+}): string | null {
+  const parts: string[] = []
+  if (d.focusMinutes !== undefined) {
+    parts.push(
+      d.targetMinutes
+        ? `Focus ${formatMinutes(d.focusMinutes)} / ${formatMinutes(d.targetMinutes)}`
+        : `Focus ${formatMinutes(d.focusMinutes)}`,
+    )
+  }
+  if (d.questions !== undefined)
+    parts.push(`${d.questions} question${d.questions === 1 ? '' : 's'}`)
+  if (d.habitsChecked !== undefined && d.habitsTotal !== undefined && d.habitsTotal > 0) {
+    parts.push(`habits ${d.habitsChecked}/${d.habitsTotal}`)
+  }
+  return parts.length ? parts.join(' · ') : null
 }

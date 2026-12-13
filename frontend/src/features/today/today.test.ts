@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  compactLine,
   dueReviewsLine,
   isEveningLocal,
   mvdLine,
@@ -93,5 +94,27 @@ describe('dueReviewsLine', () => {
     expect(dueReviewsLine(0)).toBe('No reviews due')
     expect(dueReviewsLine(1)).toBe('1 review due')
     expect(dueReviewsLine(12)).toBe('12 reviews due')
+  })
+})
+
+describe('compactLine', () => {
+  it('joins the parts that have loaded', () => {
+    expect(
+      compactLine({
+        focusMinutes: 80,
+        targetMinutes: 300,
+        questions: 4,
+        habitsChecked: 2,
+        habitsTotal: 5,
+      }),
+    ).toBe('Focus 1h 20m / 5h 00m · 4 questions · habits 2/5')
+  })
+  it('handles singular, missing target and no habits', () => {
+    expect(compactLine({ focusMinutes: 0, questions: 1, habitsChecked: 0, habitsTotal: 0 })).toBe(
+      'Focus 0m · 1 question',
+    )
+  })
+  it('is null before anything loads', () => {
+    expect(compactLine({})).toBeNull()
   })
 })

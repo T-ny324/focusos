@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react'
 import { formatDayKey } from '@/lib/time'
 import { WEEKDAY_LABELS, heatmapGrid, monthLabels } from './heatmap'
 import type { HabitHeatmap, HeatmapCell } from './types'
@@ -9,7 +10,8 @@ const HEADER = 14
 const LABEL_ROWS = [0, 2, 4, 6] // Mon, Wed, Fri, Sun
 
 /**
- * GitHub-style grid: one column per ISO week, Monday at the top, oldest week on the left.
+ * GitHub-style grid: one column per ISO week, Monday at the top, oldest week on the left (when it
+ * scrolls, it opens scrolled to the newest week).
  * checked → ok, unchecked → panel-2, before the habit existed → dimmed; today is outlined.
  */
 export function HeatmapView({
@@ -26,6 +28,12 @@ export function HeatmapView({
     null,
   )
   const width = Math.max(0, columns.length * PITCH - GAP)
+  // When the grid is wider than its box (phones), open on the latest weeks, not the oldest.
+  const scroller = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const el = scroller.current
+    if (el) el.scrollLeft = el.scrollWidth
+  }, [width])
   return (
     <div className="flex gap-2 text-[10px] leading-none text-muted">
       <div className="relative w-7 shrink-0" style={{ height: HEADER + 7 * PITCH - GAP }}>
@@ -35,7 +43,7 @@ export function HeatmapView({
           </span>
         ))}
       </div>
-      <div className="min-w-0 overflow-x-auto">
+      <div ref={scroller} className="min-w-0 overflow-x-auto">
         <div className="relative" style={{ width, height: HEADER }}>
           {months.map((m) => (
             <span key={m.column} className="absolute" style={{ left: m.column * PITCH }}>

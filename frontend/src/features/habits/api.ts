@@ -82,10 +82,12 @@ export function useStreaks() {
   return useQuery({ queryKey: habitKeys.streaks, queryFn: fetchStreaks })
 }
 
-export function useHabitHeatmap(id: number, weeks = 26) {
+/** `enabled: false` defers the fetch (the phone's folded habit cards load theirs when opened). */
+export function useHabitHeatmap(id: number, weeks = 26, enabled = true) {
   return useQuery({
     queryKey: habitKeys.heatmap(id, weeks),
     queryFn: () => fetchHeatmap(id, weeks),
+    enabled,
     staleTime: 30_000,
   })
 }

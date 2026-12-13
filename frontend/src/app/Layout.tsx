@@ -1,14 +1,17 @@
 import { useQuery } from '@tanstack/react-query'
-import { type ReactNode, useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { SessionBanner } from '@/features/focus'
 import { applyTheme, usePrefs } from '@/features/settings'
 import { api } from '@/lib/api'
-import { installGlobalHotkeys, registry, useHotkey, useModalDepth } from '@/lib/hotkeys'
+import { Button, Dialog } from '@/components/ui'
+import { installGlobalHotkeys, registry, useHotkey } from '@/lib/hotkeys'
+import { useIsPhone } from '@/lib/media'
 import { GlobalActions } from './GlobalActions'
 import { HelpOverlay } from './HelpOverlay'
 import { NAV } from './nav'
 import { QuickActions } from './QuickActions'
+import { TabBar } from './TabBar'
 
 interface Health {
   ok: boolean
@@ -71,42 +74,6 @@ function NavLinks({
   )
 }
 
-const WIDE = '(min-width: 768px)' // Tailwind md: the sidebar is visible from here up
-
-function subscribeWide(onChange: () => void): () => void {
-  const mq = window.matchMedia(WIDE)
-  mq.addEventListener('change', onChange)
-  return () => mq.removeEventListener('change', onChange)
-}
-
-/** True while the sidebar is showing (md and up), so the phone drawer cannot be open. */
-function useWide(): boolean {
-  return useSyncExternalStore(subscribeWide, () => window.matchMedia(WIDE).matches)
-}
-
-/** Phone navigation: a slide-in copy of the sidebar. Counts as a modal so page keys stay quiet. */
-function NavDrawer({
-  open,
-  onClose,
-  children,
-}: {
-  open: boolean
-  onClose: () => void
-  children: ReactNode
-}) {
-  useModalDepth(open)
-  useHotkey('esc', onClose, 'Close menu', { group: 'Shell', scope: 'modal', enabled: open })
-  if (!open) return null
-  return (
-    <div className="fixed inset-0 z-40 md:hidden">
-      <div className="absolute inset-0 bg-black/60" onClick={onClose} />
-      <aside className="absolute inset-y-0 left-0 flex w-64 max-w-[80vw] flex-col border-r border-border bg-panel pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]">
-        {children}
-      </aside>
-    </div>
-  )
-}
-
 export function Layout() {
   useEffect(() => installGlobalHotkeys(), [])
   const prefs = usePrefs()
@@ -130,13 +97,18 @@ export function Layout() {
   })
   const implemented = new Set(modules.data?.filter((m) => m.implemented).map((m) => m.name))
   const location = useLocation()
-  // The drawer belongs to the history entry it was opened on: any navigation (a link, the back
-  // gesture) closes it. Rotating to a width with the sidebar closes it too, so a hidden drawer
-  // never keeps the page hotkeys suppressed.
-  const [menuOpenAt, setMenuOpenAt] = useState<string | null>(null)
-  const wide = useWide()
-  const menuOpen = menuOpenAt === location.key && !wide
-  const closeMenu = () => setMenuOpenAt(null)
+  const phone = useIsPhone()
+  // The phone's More sheet belongs to the history entry it was opened on: any navigation (a link,
+  // the back gesture) closes it. Widening past phone width closes it too, so a hidden sheet never
+  // keeps the page hotkeys suppressed.
+  const [moreOpenAt, setMoreOpenAt] = useState<string | null>(null)
+  const moreOpen = moreOpenAt === location.key && phone
+  const closeMore = () => setMoreOpenAt(null)
+  const logQuestion = () => {
+    closeMore()
+    // After the sheet has closed (and popped its modal depth), open the global quick-log dialog.
+    setTimeout(() => registry.trigger('q', 'Practice'), 0)
+  }
   const current = NAV.find((item) =>
     item.path === '/' ? location.pathname === '/' : location.pathname.startsWith(item.path),
   )
@@ -172,38 +144,45 @@ export function Layout() {
         <NavLinks implemented={implemented} />
         {footer}
       </aside>
-      <NavDrawer open={menuOpen} onClose={closeMenu}>
-        {brand}
-        <NavLinks implemented={implemented} onNavigate={closeMenu} />
-        {footer}
-      </NavDrawer>
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex items-center gap-3 border-b border-border bg-panel px-2 py-1.5 md:hidden">
-          <button
-            type="button"
-            aria-label="Open menu"
-            className="flex h-11 w-11 items-center justify-center rounded-md text-fg hover:bg-panel-2"
-            onClick={() => setMenuOpenAt(location.key)}
-          >
-            <svg viewBox="0 0 20 20" className="h-5 w-5" fill="none" stroke="currentColor">
-              <path d="M3 5h14M3 10h14M3 15h14" strokeWidth="1.75" strokeLinecap="round" />
-            </svg>
-          </button>
-          <div className="min-w-0 flex-1 truncate text-sm font-semibold">
-            {current?.label ?? 'FocusOS'}
-          </div>
-          <div className="pr-2 text-xs text-muted">{dayKey}</div>
-        </header>
+        {phone ? (
+          <header className="flex min-h-12 items-center gap-3 border-b border-border bg-panel px-4">
+            <div className="min-w-0 flex-1 truncate text-base font-semibold">
+              {current?.label ?? 'FocusOS'}
+            </div>
+            <div className="text-xs text-muted">{dayKey}</div>
+          </header>
+        ) : null}
         <main className="flex-1 overflow-y-auto">
-          <div className="mx-auto max-w-5xl px-3 py-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:px-6 sm:py-6 any-pointer-coarse:pb-[calc(6rem+env(safe-area-inset-bottom))]">
-            <SessionBanner />
+          <div
+            className={`mx-auto max-w-5xl ${
+              phone
+                ? 'px-3 pt-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))]'
+                : 'px-6 py-6 any-pointer-coarse:pb-[calc(6rem+env(safe-area-inset-bottom))]'
+            }`}
+          >
+            {/* The phone's Today screen shows the running session itself. */}
+            {phone && location.pathname === '/' ? null : <SessionBanner />}
             <Outlet />
           </div>
         </main>
       </div>
+      {phone ? (
+        <>
+          <TabBar onMore={() => setMoreOpenAt(location.key)} moreOpen={moreOpen} />
+          <Dialog open={moreOpen} onClose={closeMore} title="More">
+            <Button variant="primary" className="w-full" onClick={logQuestion}>
+              Log a question
+            </Button>
+            <NavLinks implemented={implemented} onNavigate={closeMore} />
+            {footer}
+          </Dialog>
+        </>
+      ) : (
+        <QuickActions />
+      )}
       <NavShortcuts />
       <GlobalActions />
-      <QuickActions />
       <HelpOverlay />
     </div>
   )

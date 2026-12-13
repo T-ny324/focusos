@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
-import { Dialog, Input, Kbd, useToast } from '@/components/ui'
+import { Button, Dialog, Input, Kbd, useToast } from '@/components/ui'
+import { useIsPhone } from '@/lib/media'
 import { useLogDistraction } from './api'
 
 /**
@@ -16,6 +17,7 @@ export function DistractionDialog({
   sessionId?: number
 }) {
   const [note, setNote] = useState('')
+  const phone = useIsPhone()
   const log = useLogDistraction()
   const { toast } = useToast()
 
@@ -39,8 +41,31 @@ export function DistractionDialog({
   }
 
   return (
-    <Dialog open={open} onClose={close} title="What pulled you away?" width="max-w-md">
-      <form onSubmit={submit}>
+    <Dialog
+      open={open}
+      onClose={close}
+      title="What pulled you away?"
+      width="max-w-md"
+      footer={
+        phone ? (
+          <>
+            <Button type="button" onClick={close} className="min-h-14 flex-1">
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              form="distraction-form"
+              variant="primary"
+              className="min-h-14 flex-[2]"
+              disabled={!note.trim() || log.isPending}
+            >
+              Log it
+            </Button>
+          </>
+        ) : undefined
+      }
+    >
+      <form id="distraction-form" onSubmit={submit}>
         <Input
           autoFocus
           value={note}

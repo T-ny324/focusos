@@ -5,13 +5,15 @@ import { NextActionsCard, usePipelineSummary } from '@/features/applications'
 import { PendingProposals } from '@/features/agents'
 import { useTodaySummary } from '@/features/focus'
 import { HabitChecklist, useHabitsToday } from '@/features/habits'
-import { DayPlanCard, NextBlockButton, useMvdStatus, usePlan } from '@/features/planner'
+import { DayPlanCard, NextBlockButton, NowCard, useMvdStatus, usePlan } from '@/features/planner'
 import { usePracticeToday } from '@/features/practice'
 import { RitualStatus } from '@/features/review'
 import { useHealth, usePrefs } from '@/features/settings'
 import { NextActionsList, nextActions, useProjects, useTracks } from '@/features/tracks'
+import { useIsPhone } from '@/lib/media'
 import { formatDayKey, formatMinutes } from '@/lib/time'
 import {
+  compactLine,
   dueReviewsLine,
   isEveningLocal,
   mvdLine,
@@ -24,6 +26,71 @@ import {
 const DASH = '—'
 
 export function TodayPage() {
+  const phone = useIsPhone()
+  return phone ? <PhoneToday /> : <FullToday />
+}
+
+/**
+ * Phone: what's needed in the moment. Now (running session or next block, one tap to start),
+ * habits, the day's plan; the desktop overview folds into "More today".
+ */
+function PhoneToday() {
+  const health = useHealth()
+  const summary = useTodaySummary()
+  const practice = usePracticeToday()
+  const habits = useHabitsToday()
+  const failed = [health, summary, habits].some((q) => q.isError)
+  const line = compactLine({
+    focusMinutes: summary.data?.focus_minutes,
+    targetMinutes: summary.data?.target_minutes,
+    questions: practice.data?.total,
+    habitsChecked: habits.data?.checked,
+    habitsTotal: habits.data?.total,
+  })
+  return (
+    <div className="space-y-4">
+      {failed ? <p className="text-xs text-muted">Can't reach the server</p> : null}
+      <header className="space-y-2">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+          <h1 className="text-xl font-semibold">
+            {health.data ? formatDayKey(health.data.day_key) : DASH}
+          </h1>
+          <RitualStatus compact />
+        </div>
+        {line ? <p className="text-xs text-muted">{line}</p> : null}
+      </header>
+
+      <NowCard />
+
+      <Card
+        title="Habits"
+        action={
+          habits.data ? (
+            <span className="text-xs text-muted">
+              {habits.data.checked}/{habits.data.total}
+            </span>
+          ) : null
+        }
+      >
+        <HabitChecklist compact />
+      </Card>
+
+      <DayPlanCard />
+
+      <details className="rounded-lg border border-border bg-panel px-3">
+        <summary className="min-h-11 cursor-pointer text-sm font-medium leading-[2.75rem]">
+          More today
+        </summary>
+        <div className="pb-3">
+          <FullToday embedded />
+        </div>
+      </details>
+    </div>
+  )
+}
+
+/** The full overview (Mac, iPad; on the phone, inside "More today" without its header/plan). */
+function FullToday({ embedded = false }: { embedded?: boolean }) {
   const health = useHealth()
   const summary = useTodaySummary()
   const tracks = useTracks()
@@ -58,17 +125,19 @@ export function TodayPage() {
 
   return (
     <div className="space-y-4">
-      {failed ? <p className="text-xs text-muted">Can't reach the server</p> : null}
+      {failed && !embedded ? <p className="text-xs text-muted">Can't reach the server</p> : null}
 
-      <header className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
-        <div>
-          <h1 className="text-xl font-semibold">
-            {health.data ? formatDayKey(health.data.day_key) : DASH}
-          </h1>
-          <p className="text-xs text-muted">Day rolls over at 04:00</p>
-        </div>
-        <RitualStatus compact />
-      </header>
+      {embedded ? null : (
+        <header className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
+          <div>
+            <h1 className="text-xl font-semibold">
+              {health.data ? formatDayKey(health.data.day_key) : DASH}
+            </h1>
+            <p className="text-xs text-muted">Day rolls over at 04:00</p>
+          </div>
+          <RitualStatus compact />
+        </header>
+      )}
 
       <div className="grid grid-cols-2 gap-3 text-sm lg:grid-cols-5">
         <Stat
@@ -129,8 +198,13 @@ export function TodayPage() {
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <div className="space-y-3 lg:col-span-2">
-          <NextBlockButton className="w-full" />
-          <DayPlanCard />
+          {/* Embedded on the phone: Now, habits and the plan are already above. */}
+          {embedded ? null : (
+            <>
+              <NextBlockButton className="w-full" />
+              <DayPlanCard />
+            </>
+          )}
           {hasProjectActions ? (
             <Card title="Projects">
               <NextActionsList />
@@ -139,18 +213,20 @@ export function TodayPage() {
         </div>
 
         <div className="space-y-3">
-          <Card
-            title="Habits"
-            action={
-              habits.data ? (
-                <span className="text-xs text-muted">
-                  {habits.data.checked}/{habits.data.total}
-                </span>
-              ) : null
-            }
-          >
-            <HabitChecklist compact />
-          </Card>
+          {embedded ? null : (
+            <Card
+              title="Habits"
+              action={
+                habits.data ? (
+                  <span className="text-xs text-muted">
+                    {habits.data.checked}/{habits.data.total}
+                  </span>
+                ) : null
+              }
+            >
+              <HabitChecklist compact />
+            </Card>
+          )}
           {hasApplicationActions ? (
             <NextActionsCard />
           ) : (

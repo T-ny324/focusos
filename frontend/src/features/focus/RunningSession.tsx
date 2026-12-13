@@ -1,21 +1,26 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Button, Card, Input } from '@/components/ui'
 import { trackByKey, useTracks } from '@/features/tracks'
+import { useIsPhone } from '@/lib/media'
 import { formatClock, formatMinutes } from '@/lib/time'
 import { usePauseSession, useResumeSession, useTodaySummary, useUpdateSession } from './api'
 import { DistractionDialog } from './DistractionDialog'
 import { FinishDialog } from './FinishDialog'
+import { SessionsTodayCard } from './SessionsTodayCard'
 import { StateBadge } from './badges'
 import { clockTime, tierText } from './format'
 import { useFocusHotkey } from './hotkeys'
 import { useGlobalDistractionHotkeyMounted } from './presence'
 import { useNow } from './tick'
+import { useWakeLock } from './wakeLock'
 import { elapsedSeconds, endsAtMs, formatTimer, phase, presetLabel, progress } from './timer'
 import type { SessionOut } from './types'
 
 /** The open session: big clock, intention, actions, distraction log. Hotkeys live only here. */
 export function RunningSession({ session }: { session: SessionOut }) {
   const now = useNow()
+  const phone = useIsPhone()
+  useWakeLock(true)
   const tracks = useTracks()
   const summary = useTodaySummary()
   const pause = usePauseSession()
@@ -73,6 +78,45 @@ export function RunningSession({ session }: { session: SessionOut }) {
         : `${work} min block · ends ${endsAt !== null ? clockTime(endsAt) : '—'}`
   const distractions = [...session.distractions].reverse()
   const today = summary.data
+
+  if (phone) {
+    return (
+      <>
+        <PhoneRunning
+          session={session}
+          trackName={track?.name ?? session.track_key}
+          trackTone={tierText(track?.tier)}
+          label={label}
+          timerClass={timerClass}
+          subline={subline}
+          done={done}
+          overtime={currentPhase === 'overtime'}
+          paused={paused}
+          busy={busy}
+          editing={editing}
+          saving={update.isPending}
+          onToggle={toggle}
+          onDistraction={() => setDistractionOpen(true)}
+          onFinish={() => setFinishOpen(true)}
+          onEditStart={() => setEditing(true)}
+          onEditStop={() => setEditing(false)}
+          onSaveIntention={(intention) =>
+            update.mutate(
+              { id: session.id, body: { intention } },
+              { onSettled: () => setEditing(false) },
+            )
+          }
+          distractions={distractions}
+        />
+        <DistractionDialog
+          open={distractionOpen}
+          onClose={() => setDistractionOpen(false)}
+          sessionId={session.id}
+        />
+        <FinishDialog session={session} open={finishOpen} onClose={() => setFinishOpen(false)} />
+      </>
+    )
+  }
 
   return (
     <div className="space-y-4">
@@ -221,6 +265,157 @@ export function RunningSession({ session }: { session: SessionOut }) {
         sessionId={session.id}
       />
       <FinishDialog session={session} open={finishOpen} onClose={() => setFinishOpen(false)} />
+    </div>
+  )
+}
+
+/** Phone running view: huge clock, bar, three thumb-reach buttons pinned above the tab bar. */
+function PhoneRunning({
+  session,
+  trackName,
+  trackTone,
+  label,
+  timerClass,
+  subline,
+  done,
+  overtime,
+  paused,
+  busy,
+  editing,
+  saving,
+  onToggle,
+  onDistraction,
+  onFinish,
+  onEditStart,
+  onEditStop,
+  onSaveIntention,
+  distractions,
+}: {
+  session: SessionOut
+  trackName: string
+  trackTone: string
+  label: string
+  timerClass: string
+  subline: string
+  done: number | null
+  overtime: boolean
+  paused: boolean
+  busy: boolean
+  editing: boolean
+  saving: boolean
+  onToggle: () => void
+  onDistraction: () => void
+  onFinish: () => void
+  onEditStart: () => void
+  onEditStop: () => void
+  onSaveIntention: (intention: string) => void
+  distractions: SessionOut['distractions']
+}) {
+  const today = useTodaySummary().data
+  return (
+    <div className="space-y-4">
+      <div className="flex min-h-[calc(100dvh-14rem)] flex-col justify-center gap-5">
+        <div className="min-w-0 text-center">
+          <div className="flex flex-wrap items-center justify-center gap-x-2 text-xs text-muted">
+            <StateBadge state={session.state} />
+            <span className={`font-medium ${trackTone}`}>{trackName}</span>
+            <span>· {presetLabel(session.preset)}</span>
+          </div>
+          {editing ? (
+            <IntentionInput
+              initial={session.intention}
+              saving={saving}
+              onCancel={onEditStop}
+              onSave={onSaveIntention}
+            />
+          ) : (
+            <button
+              type="button"
+              onClick={onEditStart}
+              className="mt-1 block min-h-11 w-full break-words text-lg font-semibold leading-snug"
+              aria-label={`Edit intention: ${session.intention}`}
+            >
+              {session.intention}
+            </button>
+          )}
+        </div>
+        <div className="text-center">
+          <div
+            className={`font-mono text-[5.5rem] leading-none tabular-nums max-[380px]:text-[4.5rem] ${timerClass}`}
+            aria-live="off"
+          >
+            {label}
+          </div>
+          <p className="mx-auto mt-3 max-w-xs text-xs text-muted">{subline}</p>
+          {done !== null ? (
+            <div
+              className={`mx-auto mt-5 h-2.5 w-full overflow-hidden rounded-full ${overtime ? 'bg-warn/20' : 'bg-accent/20'}`}
+              role="meter"
+              aria-valuemin={0}
+              aria-valuemax={1}
+              aria-valuenow={done}
+              aria-label="Block progress"
+            >
+              <div
+                className={`h-full rounded-full ${overtime ? 'bg-warn' : 'bg-accent'}`}
+                style={{ width: `${Math.round(done * 100)}%` }}
+              />
+            </div>
+          ) : null}
+        </div>
+      </div>
+
+      <div className="sticky bottom-[calc(3.5rem+env(safe-area-inset-bottom))] z-10 -mx-3 grid grid-cols-3 gap-2 border-t border-border bg-bg px-3 py-3">
+        <Button onClick={onToggle} disabled={busy} className="min-h-16 text-base">
+          {paused ? 'Resume' : 'Pause'}
+        </Button>
+        <Button onClick={onDistraction} className="min-h-16 text-base">
+          Distraction
+        </Button>
+        <Button variant="primary" onClick={onFinish} className="min-h-16 text-base">
+          Finish
+        </Button>
+      </div>
+
+      <details className="rounded-lg border border-border bg-panel px-3 py-2">
+        <summary className="min-h-11 cursor-pointer text-sm font-medium leading-[2.75rem]">
+          Distractions ({distractions.length})
+        </summary>
+        {distractions.length === 0 ? (
+          <p className="pb-2 text-sm text-muted">
+            None logged. Tap Distraction when you notice one.
+          </p>
+        ) : (
+          <ul className="space-y-1.5 pb-2 text-sm">
+            {distractions.map((d) => (
+              <li key={d.id} className="flex items-baseline gap-3">
+                <span className="w-16 shrink-0 tabular-nums text-muted">
+                  {clockTime(d.at, true)}
+                </span>
+                <span className="min-w-0 flex-1 break-words">{d.note}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </details>
+      <details className="rounded-lg border border-border bg-panel px-3 py-2">
+        <summary className="min-h-11 cursor-pointer text-sm font-medium leading-[2.75rem]">
+          Today so far
+        </summary>
+        {today ? (
+          <dl className="space-y-1.5 pb-2 text-sm">
+            <Row
+              label="Focus"
+              value={`${formatMinutes(today.focus_minutes)} / ${formatMinutes(today.target_minutes)}`}
+            />
+            <Row label="Finished sessions" value={String(today.sessions)} />
+            <Row label="Distractions" value={String(today.distractions)} />
+          </dl>
+        ) : (
+          <p className="pb-2 text-sm text-muted">…</p>
+        )}
+      </details>
+      <SessionsTodayCard />
     </div>
   )
 }
