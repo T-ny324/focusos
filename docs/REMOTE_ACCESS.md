@@ -52,6 +52,12 @@ it was already open, it shows "server offline" in the top bar and catches up whe
   writes appear on the phone straight away.
 - **Development.** `make dev` serves Vite on `127.0.0.1:5173`, which is not shared through
   Tailscale. To test on a device, run `make build` and use the served app.
+- **Claude Code / Claude Desktop drop connections (ECONNRESET) while Tailscale is on.** On this Mac,
+  Tailscale's DNS setting broke IPv6 connections to Anthropic (TLS handshake failures, IPv4 fine).
+  Fix: `tailscale set --accept-dns=false` on the Mac (Tailscale → Settings → untick "Use Tailscale
+  DNS settings"). The phone keeps its own Tailscale DNS, so the `….ts.net` address still works there.
+  On the Mac itself, open `http://127.0.0.1:8321`. Check: `curl -6 -s -o /dev/null -w '%{http_code}'
+  https://api.anthropic.com/` should print 404, not 000.
 - **Troubleshooting.** Run `tailscale serve status` on the Mac. On the device, check that Tailscale
   says Connected. `curl http://127.0.0.1:8321/api/health` on the Mac tells you whether FocusOS
   itself is up.
