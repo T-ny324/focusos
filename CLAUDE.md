@@ -164,8 +164,8 @@ another module; they list such needs under "Needs from integration".
   above the tab bar and a screen wake lock (phone, running only, never while paused); Habits = large toggles, details
   fold open (heatmap fetched on open, scrolled to the newest week). Phone branches render one tree (JS, not CSS) so
   hotkeys never double-register. A Mac window narrower than 768px also gets the phone layout (accepted).
-  Tailscale + Cisco Secure Client's socket filter on the same Mac drop long Claude API connections (ECONNRESET):
-  uninstall Cisco or keep Tailscale off while working with long agent runs.
+  Tailscale + Cisco Secure Client's socket filter on the same Mac dropped long Claude API connections (ECONNRESET);
+  Cisco was uninstalled (filter gone after a reboot) and a long agent run then completed with Tailscale on.
 - 2026-12-13 **iPad/iPhone = browsers on the Mac's server, over Tailscale.** No sync, no second database, no login:
   the server stays on `127.0.0.1` and `tailscale serve` (HTTPS, tailnet only) forwards to it, so the trust boundary is
   "devices on Tony's tailnet". `scripts/setup-tailscale.sh` refuses while Tailscale Funnel is on for the Mac and
