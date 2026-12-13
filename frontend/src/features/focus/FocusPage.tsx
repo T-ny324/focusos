@@ -22,11 +22,12 @@ export function FocusPage() {
       <header>
         <h1 className="text-xl font-semibold">Focus</h1>
         <p className="text-xs text-muted">
-          One session at a time. Pick the track, say exactly what you will finish, press Enter.
+          One session at a time. Pick the track, say exactly what you will finish
+          <span className="pointer-coarse:hidden">, press Enter</span>.
         </p>
       </header>
-      <div className="grid grid-cols-3 gap-4">
-        <div className="col-span-2">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+        <div className="md:col-span-2">
           <StartSessionDialog inline />
         </div>
         <TodaySummaryCard />

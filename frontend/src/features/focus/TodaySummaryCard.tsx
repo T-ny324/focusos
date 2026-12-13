@@ -54,7 +54,7 @@ export function TodaySummaryCard() {
         />
       </div>
 
-      <dl className="mt-4 grid grid-cols-3 gap-2 text-sm">
+      <dl className="mt-4 grid grid-cols-3 gap-2 text-sm md:grid-cols-1 lg:grid-cols-3">
         <Stat label="Sessions" value={String(s.sessions)} />
         <Stat label="Distractions" value={String(s.distractions)} />
         <Stat label="Avg focus" value={rating} />
