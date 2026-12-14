@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { Button, Card, Kbd } from '@/components/ui'
 import { ProgressCard } from '@/features/tutor'
 import { useHotkey } from '@/lib/hotkeys'
+import { useIsPhone } from '@/lib/media'
 import { todayKey } from '@/lib/time'
 import { useSnapshot, useSnapshots, useStatsCurrent } from './api'
 import { AttributeHistory } from './AttributeHistory'
@@ -14,18 +15,21 @@ import type { SkillRadarAxis } from './types'
 
 export function ProfilePage() {
   const [saveOpen, setSaveOpen] = useState(false)
+  const phone = useIsPhone()
   useHotkey('n', () => setSaveOpen(true), 'Save stats snapshot', { group: 'Profile' })
 
   return (
     <div className="space-y-4">
-      <header className="flex items-baseline justify-between">
+      {/* The phone's top bar already names the page. */}
+      <header className={phone ? 'hidden' : 'flex items-baseline justify-between'}>
         <h1 className="text-lg font-semibold tracking-tight">Profile</h1>
         <p className="text-xs text-muted pointer-coarse:hidden">
           <Kbd>n</Kbd> save a stats snapshot
         </p>
       </header>
-      <ProgressCard />
+      {/* Stats first; the phone shows only the stats, the per-track progress bars stay on bigger screens. */}
       <StatsCard onSave={() => setSaveOpen(true)} />
+      {phone ? null : <ProgressCard />}
       <p className="text-xs text-muted">
         The rest of the profile (focus heatmap, estimation accuracy, skip triggers) is M3 and not
         built yet.

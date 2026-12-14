@@ -159,7 +159,9 @@ export function Layout() {
               {current?.label ?? 'FocusOS'}
             </div>
             {/* Today's screen shows the date itself. */}
-            {location.pathname === '/' ? null : <div className="text-xs text-muted">{dayKey}</div>}
+            {location.pathname === '/today' ? null : (
+              <div className="text-xs text-muted">{dayKey}</div>
+            )}
           </header>
         ) : null}
         <main className="flex-1 overflow-y-auto">
@@ -171,7 +173,7 @@ export function Layout() {
             }`}
           >
             {/* The phone's Today screen shows the running session itself. */}
-            {phone && location.pathname === '/' ? null : <SessionBanner />}
+            {phone && location.pathname === '/today' ? null : <SessionBanner />}
             <Outlet />
           </div>
         </main>

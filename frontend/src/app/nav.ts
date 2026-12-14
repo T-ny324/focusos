@@ -8,7 +8,8 @@ export interface NavItem {
 }
 
 export const NAV: NavItem[] = [
-  { path: '/', label: 'Today', module: 'planner', key: 't', milestone: 'M0' },
+  { path: '/', label: 'Profile', module: 'profile', key: 'm', milestone: 'M3' },
+  { path: '/today', label: 'Today', module: 'planner', key: 't', milestone: 'M0' },
   { path: '/focus', label: 'Focus', module: 'sessions', key: 'f', milestone: 'M1' },
   { path: '/habits', label: 'Habits', module: 'habits', key: 'h', milestone: 'M1' },
   { path: '/practice', label: 'Practice', module: 'practice', key: 'q', milestone: 'M1' },
@@ -23,7 +24,6 @@ export const NAV: NavItem[] = [
     milestone: 'M2',
   },
   { path: '/braingym', label: 'Brain gym', module: 'braingym', key: 'b', milestone: 'M2' },
-  { path: '/profile', label: 'Profile', module: 'profile', key: 'm', milestone: 'M3' },
   { path: '/agents', label: 'Agents', module: 'agents', key: 'g', milestone: 'M1' },
   { path: '/settings', label: 'Settings', module: 'prefs', key: ',', milestone: 'M1' },
 ]

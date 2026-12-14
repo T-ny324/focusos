@@ -33,7 +33,7 @@ const NAV = 'px-2 py-0.5 text-xs'
 export function DayPlanCard() {
   const health = useHealth()
   const today = health.data?.day_key ?? todayKey()
-  // `/?day=YYYY-MM-DD` opens the card on that day (deep link from the planner or a chat).
+  // `/today?day=YYYY-MM-DD` (or the old `/?day=…`) opens the card on that day (deep link from the planner or a chat).
   const [params] = useSearchParams()
   const [picked, setPicked] = useState<string | null>(() => {
     const fromUrl = params.get('day')

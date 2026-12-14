@@ -99,7 +99,7 @@ Brain gym (M2): `space` hold-to-time · `2` +2 · `x` DNF · `n` scramble · `ba
 Profile (stats radar): `n` save a snapshot (Enter saves) · Enter/Space on a table row shows that attribute's history.
 **Touch** (iPad/iPhone): every hotkey-only action also has a button; the shell's floating **+** (touch screens
 only) fires the global `q/s/k/d` through `registry.trigger(combo, group)`, which honours modal depth like a key press.
-Today (day plan card): `←/→` previous/next day · `t` back to today · `/?day=YYYY-MM-DD` opens a day; block actions are buttons (Start/Done/Partial/Skip/Move/Undo).
+Today (day plan card): `←/→` previous/next day · `t` back to today · `/today?day=YYYY-MM-DD` opens a day (old `/?day=` links redirect); block actions are buttons (Start/Done/Partial/Skip/Move/Undo).
 
 ### Module boundaries (enforced by `scripts/check_module_boundaries.py`, part of `make check`)
 - A module imports only `backend.core.*` and other modules' `service` / `schemas`. Never `models`, `router`.
@@ -156,6 +156,10 @@ another module; they list such needs under "Needs from integration".
 4. integration-engineer → reviewer → fixes → `make check` → commit → report.
 
 ## Decisions log
+- 2026-12-14 **The app opens on the Profile.** `/` is the profile (stats radar first, learning-progress bars
+  below it); Today moved to `/today` (`g t`), `/profile` and the old `/?day=YYYY-MM-DD` deep link redirect
+  (`app/Home.tsx`). Profile is first in the sidebar and the phone tab bar (Profile · Today · Focus · Habits ·
+  More). On phones the profile shows only the stats card: no progress bars, no page title (the top bar has it).
 - 2026-12-13 **Phone layout (below 768px, `useIsPhone`)** for the three phone jobs (habits, focus blocks, day plan):
   bottom tab bar Today · Focus · Habits · More (More = bottom sheet with "Log a question" + all pages; no floating +),
   `Dialog` becomes a bottom sheet sized to `visualViewport` so the iOS keyboard never covers it, Today = `NowCard`

@@ -3,7 +3,7 @@ import { NavLink } from 'react-router-dom'
 import { useCurrentSession } from '@/features/focus'
 
 /**
- * Phone navigation (below md): the three pages used on the phone plus More, within thumb reach.
+ * Phone navigation (below md): the profile, the three pages used on the phone, and More, within thumb reach.
  * Rendered only by the phone layout; the iPad and the Mac keep the sidebar.
  */
 export function TabBar({ onMore, moreOpen }: { onMore: () => void; moreOpen: boolean }) {
@@ -14,7 +14,8 @@ export function TabBar({ onMore, moreOpen }: { onMore: () => void; moreOpen: boo
       aria-label="Main"
       className="fixed inset-x-0 bottom-0 z-30 flex border-t border-border bg-panel pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]"
     >
-      <Tab to="/" label="Today" icon={ICONS.today} />
+      <Tab to="/" label="Profile" icon={ICONS.profile} />
+      <Tab to="/today" label="Today" icon={ICONS.today} />
       <Tab to="/focus" label="Focus" icon={ICONS.focus} dot={running} />
       <Tab to="/habits" label="Habits" icon={ICONS.habits} />
       <button
@@ -81,6 +82,12 @@ const svg = (d: ReactNode) => (
 )
 
 const ICONS = {
+  profile: svg(
+    <>
+      <path d="M12 3l8 5.5-3 9.5H7L4 8.5z" />
+      <path d="M12 8l4 3-1.5 4.5h-5L8 11z" />
+    </>,
+  ),
   today: svg(
     <>
       <rect x="4" y="5" width="16" height="15" rx="2" />
