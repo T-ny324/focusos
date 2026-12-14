@@ -44,8 +44,9 @@ Malformed day keys → 422; `start` > `end` → 422.
   that plan are updated in place and keep their `status`, `session_id`, `actual_minutes` and skip
   fields; blocks without an id are created as `planned`; existing blocks missing from the payload are
   deleted only if they are `planned` or `skipped` (active/done/partial blocks are kept). An id that is
-  not part of the plan → `BlockNotFoundError`. Every block needs `end_time` ≥ `start_time` + 1 minute
-  (midnight-crossing blocks are not supported in M1) and an existing track. Blocks are renumbered by
+  not part of the plan → `BlockNotFoundError`. Every block needs to last at least 1 minute and needs
+  an existing track. A block may cross midnight only if it ends before the 04:00 rollover (e.g.
+  23:30–00:30 is fine, 23:30–04:30 is not); times before the rollover sort at the end of the day. Blocks are renumbered by
   `start_time`; `planned_minutes = end − start`; `BlockIn.est_minutes` is accepted but unused until the
   M2 generator. `available_minutes` defaults to prefs `budget_minutes` for the weekday on creation and
   is kept on update unless given. `source` comes from the payload. `PlanCreated` is published only when
